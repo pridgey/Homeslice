@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.geometry.Rect as AreaRect
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.LauncherApp
 import com.pridgey.homeslice.log.EventLog
@@ -106,14 +109,27 @@ fun LauncherRoot(
     val configuration = LocalConfiguration.current
     var innerInWindow by remember { mutableStateOf(Rect()) }
 
-    val plan = remember(innerInWindow, windows, serviceConnected, reflowEnabled, ignoreSmall, configuration) {
+    // Only follow window changes while the launcher is resumed. When an app launches from home
+    // its opening animation briefly looks like a window covering us; reacting to that made the
+    // grid shrink and grow on every launch and return.
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    var planWindows by remember { mutableStateOf(windows) }
+    LaunchedEffect(windows, resumed) {
+        if (resumed) planWindows = windows
+    }
+    LaunchedEffect(resumed) {
+        EventLog.logIfChanged("plan-frozen", Tag.LAYOUT, if (resumed) "following windows" else "layout frozen while not resumed")
+    }
+
+    val plan = remember(innerInWindow, planWindows, serviceConnected, reflowEnabled, ignoreSmall, configuration) {
         val origin = IntArray(2).also(view::getLocationOnScreen)
         val launcherBounds = Rect(innerInWindow).apply { offset(origin[0], origin[1]) }
         LayoutPlanner.plan(
             launcherBounds = launcherBounds,
             originX = origin[0],
             originY = origin[1],
-            windows = windows,
+            windows = planWindows,
             ownPackage = view.context.packageName,
             ownDisplayId = view.display?.displayId ?: 0,
             serviceConnected = serviceConnected,

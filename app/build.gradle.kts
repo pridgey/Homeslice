@@ -84,4 +84,6 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.window)
+    // Lets the experimental "Bounds + freeform" launch reach a hidden ActivityOptions method.
+    implementation(libs.hiddenapibypass)
 }

@@ -29,6 +29,7 @@ import com.pridgey.homeslice.apps.AppEntry
 import com.pridgey.homeslice.apps.AppRepository
 import com.pridgey.homeslice.home.HomeStore
 import com.pridgey.homeslice.log.EventLog
+import kotlinx.coroutines.delay
 
 private val CELL_WIDTH = 88.dp
 
@@ -94,6 +95,7 @@ private fun HomeGrid(pinned: List<AppEntry>, repo: AppRepository, home: HomeStor
         val columns = (maxWidth / CELL_WIDTH).toInt().coerceIn(3, 10)
         val widthDp = maxWidth.value.toInt()
         LaunchedEffect(columns, widthDp) {
+            delay(400) // log where the grid settles, not every animation frame
             EventLog.logIfChanged("home-grid", EventLog.Tag.LAYOUT, "home grid: $columns columns at ${widthDp}dp wide")
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

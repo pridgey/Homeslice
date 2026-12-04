@@ -9,6 +9,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
 import com.pridgey.homeslice.occlusion.OcclusionState
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.lang.reflect.Method
 
 /**
@@ -28,7 +29,7 @@ enum class LaunchStrategy(val label: String, val description: String) {
     ),
     FREEFORM(
         "Bounds + freeform",
-        "Launch bounds plus freeform windowing mode, set through a hidden Android method.",
+        "Launch bounds plus freeform (floating window) mode, set through a hidden Android method.",
     ),
     ADJACENT(
         "Split-screen flag",
@@ -69,34 +70,29 @@ internal object LaunchOptions {
     }
 
     /**
-     * ActivityOptions.setLaunchWindowingMode is hidden. Try plain reflection first, then
-     * the "reflection through reflection" route some Android builds still allow.
+     * ActivityOptions.setLaunchWindowingMode is hidden, and on SDK 37 plain reflection is
+     * blocked (seen in the first test log). HiddenApiBypass exempts ActivityOptions from
+     * the hidden-API check so the method can be looked up normally.
      */
     private fun findHiddenMethod(): Method? {
         val name = "setLaunchWindowingMode"
-        val direct = runCatching {
-            ActivityOptions::class.java.getMethod(name, Int::class.javaPrimitiveType)
-        }
+        val intType = Int::class.javaPrimitiveType
+        val direct = runCatching { ActivityOptions::class.java.getMethod(name, intType) }
         direct.getOrNull()?.let {
             EventLog.log(Tag.LAUNCH, "found $name by plain reflection")
             return it
         }
-        val meta = runCatching {
-            val getDeclaredMethod = Class::class.java.getMethod(
-                "getDeclaredMethod", String::class.java, arrayOf<Class<*>>()::class.java,
-            )
-            getDeclaredMethod.invoke(
-                ActivityOptions::class.java, name, arrayOf<Class<*>>(Int::class.javaPrimitiveType!!),
-            ) as Method
+        val bypass = runCatching {
+            HiddenApiBypass.addHiddenApiExemptions("Landroid/app/ActivityOptions;")
+            ActivityOptions::class.java.getMethod(name, intType)
         }
-        meta.getOrNull()?.let {
-            it.isAccessible = true
-            EventLog.log(Tag.LAUNCH, "found $name through meta-reflection")
+        bypass.getOrNull()?.let {
+            EventLog.log(Tag.LAUNCH, "found $name through HiddenApiBypass")
             return it
         }
         EventLog.log(
             Tag.LAUNCH,
-            "$name not reachable: direct=${direct.exceptionOrNull()} meta=${meta.exceptionOrNull()}",
+            "$name not reachable: direct=${direct.exceptionOrNull()} bypass=${bypass.exceptionOrNull()}",
         )
         return null
     }
