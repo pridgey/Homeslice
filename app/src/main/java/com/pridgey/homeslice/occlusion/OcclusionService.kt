@@ -2,11 +2,14 @@ package com.pridgey.homeslice.occlusion
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import com.pridgey.homeslice.LauncherApp
 import com.pridgey.homeslice.log.EventLog
+import com.pridgey.homeslice.nav.GestureNav
 import com.pridgey.homeslice.log.EventLog.Tag
 
 /**
@@ -24,9 +27,16 @@ class OcclusionService : AccessibilityService() {
     /** Window id -> package name. Reading a window's root node is an IPC, so do it once per window. */
     private val packageById = HashMap<Int, String?>()
 
+    private var gestures: GestureNav? = null
+    /** Apps recently in front, newest first, for the "previous app" gesture. */
+    private val recentApps = ArrayDeque<String>()
+    private val launchable = HashMap<String, Boolean>()
+    private var currentForeground: String? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        gestures = GestureNav(this, (application as LauncherApp).settings) { previousApp() }.also { it.start() }
         OcclusionState._serviceConnected.value = true
         EventLog.log(Tag.A11Y, "service connected")
         schedule("service connected")
@@ -36,7 +46,10 @@ class OcclusionService : AccessibilityService() {
         event ?: return
         val reason = when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> "windows changed [${describeChanges(event.windowChanges)}]"
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "window state changed (${event.packageName})"
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                event.packageName?.toString()?.let(::noteForeground)
+                "window state changed (${event.packageName})"
+            }
             else -> return
         }
         schedule(reason)
@@ -59,7 +72,35 @@ class OcclusionService : AccessibilityService() {
         super.onDestroy()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        gestures?.onConfigurationChanged()
+    }
+
+    /** Remembers which real app (one with a launcher icon) or home screen came to the front. */
+    private fun noteForeground(pkg: String) {
+        val home = pkg in homePackages()
+        val isApp = launchable.getOrPut(pkg) { packageManager.getLaunchIntentForPackage(pkg) != null }
+        if (!home && !isApp) return
+        currentForeground = pkg
+        if (home) return
+        recentApps.remove(pkg)
+        recentApps.addFirst(pkg)
+        while (recentApps.size > 10) recentApps.removeLast()
+    }
+
+    /** The most recent app other than the one in front (from home, that's the last app used). */
+    private fun previousApp(): String? = recentApps.firstOrNull { it != currentForeground }
+
+    private var homes: Set<String>? = null
+    private fun homePackages(): Set<String> = homes ?: run {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        (packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }.toSet() + packageName).also { homes = it }
+    }
+
     private fun markDisconnected() {
+        gestures?.stop()
+        gestures = null
         if (instance === this) instance = null
         OcclusionState._serviceConnected.value = false
         OcclusionState._windows.value = emptyList()

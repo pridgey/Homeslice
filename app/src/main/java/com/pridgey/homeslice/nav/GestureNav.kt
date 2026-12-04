@@ -1,0 +1,348 @@
+package com.pridgey.homeslice.nav
+
+import android.Manifest
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.WindowManager
+import com.pridgey.homeslice.log.EventLog
+import com.pridgey.homeslice.log.EventLog.Tag
+import com.pridgey.homeslice.settings.LauncherSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/**
+ * The button bar, controlled through HyperOS's `force_fsg_nav_bar` setting. Writing it needs
+ * WRITE_SECURE_SETTINGS, which only adb can grant:
+ * `adb shell pm grant com.pridgey.homeslice android.permission.WRITE_SECURE_SETTINGS`
+ */
+object NavBar {
+    const val KEY = "force_fsg_nav_bar"
+
+    fun grantCommand(context: Context) =
+        "adb shell pm grant ${context.packageName} ${Manifest.permission.WRITE_SECURE_SETTINGS}"
+
+    fun canWrite(context: Context) =
+        context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+
+    fun buttonsHidden(context: Context) = Settings.Global.getInt(context.contentResolver, KEY, 0) == 1
+
+    fun setButtonsHidden(context: Context, hidden: Boolean, why: String): Boolean {
+        if (!canWrite(context)) return false
+        val ok = runCatching { Settings.Global.putInt(context.contentResolver, KEY, if (hidden) 1 else 0) }
+        EventLog.log(Tag.NAV, "button bar ${if (hidden) "hidden" else "shown"} ($why): ${if (ok.isSuccess) "ok" else ok.exceptionOrNull()}")
+        return ok.getOrDefault(false)
+    }
+}
+
+/**
+ * Gesture navigation for when HyperOS refuses to give a third-party launcher its own: thin
+ * touch zones along the bottom and side edges, drawn by the accessibility service.
+ *
+ * Bottom: swipe up = Home, swipe up and pause = Recents, swipe sideways = previous app.
+ * Sides: swipe in = Back. A plain tap in a zone is passed through to whatever is underneath.
+ */
+class GestureNav(
+    private val service: AccessibilityService,
+    private val settings: LauncherSettings,
+    /** The app to go back to for the sideways swipe, or null. */
+    private val previousApp: () -> String?,
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val wm = service.getSystemService(WindowManager::class.java)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val zones = ArrayList<Zone>()
+    private val density get() = service.resources.displayMetrics.density
+
+    private val navObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            val hidden = NavBar.buttonsHidden(service)
+            EventLog.log(Tag.NAV, "system set $NAV_KEY=${if (hidden) 1 else 0}")
+            // HyperOS turns the buttons back on when the home app changes; turn them off again.
+            if (!hidden && settings.gestureNav.value && settings.hideNavButtons.value) {
+                handler.postDelayed({ NavBar.setButtonsHidden(service, true, "system turned them back on") }, 400)
+            }
+        }
+    }
+
+    fun start() {
+        service.contentResolver.registerContentObserver(Settings.Global.getUriFor(NavBar.KEY), false, navObserver)
+        scope.launch {
+            combine(
+                listOf<Flow<Any?>>(
+                    settings.gestureNav.state, settings.hideNavButtons.state, settings.gestureBottomDp.state,
+                    settings.gestureSideDp.state, settings.gestureHandle.state, settings.gestureBackEdges.state,
+                ),
+            ) { it.toList() }.collect { refresh() }
+        }
+    }
+
+    fun stop() {
+        runCatching { service.contentResolver.unregisterContentObserver(navObserver) }
+        scope.cancel()
+        removeZones()
+        // Never leave the phone without any way to navigate.
+        if (NavBar.buttonsHidden(service)) NavBar.setButtonsHidden(service, false, "gesture service stopped")
+    }
+
+    /** Rebuilds the zones for the current settings and screen size. */
+    fun refresh() {
+        removeZones()
+        val on = settings.gestureNav.value
+        if (on && settings.hideNavButtons.value && !NavBar.buttonsHidden(service)) {
+            NavBar.setButtonsHidden(service, true, "gestures on")
+        } else if ((!on || !settings.hideNavButtons.value) && NavBar.buttonsHidden(service) && NavBar.canWrite(service)) {
+            NavBar.setButtonsHidden(service, false, if (!on) "gestures off" else "hide buttons off")
+        }
+        if (!on) return
+        val screen = wm.currentWindowMetrics.bounds
+        val bottomPx = (settings.gestureBottomDp.value * density).toInt()
+        val sidePx = (settings.gestureSideDp.value * density).toInt()
+        add(Zone(Edge.BOTTOM), screen.width(), bottomPx, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        if (settings.gestureBackEdges.value != "NONE") {
+            // Leave the top fifth (notification shade) and the bottom zone alone.
+            val h = (screen.height() * 0.72f).toInt()
+            val y = (screen.height() * 0.06f).toInt()
+            if (settings.gestureBackEdges.value != "RIGHT") add(Zone(Edge.LEFT), sidePx, h, Gravity.START or Gravity.CENTER_VERTICAL, y)
+            if (settings.gestureBackEdges.value != "LEFT") add(Zone(Edge.RIGHT), sidePx, h, Gravity.END or Gravity.CENTER_VERTICAL, y)
+        }
+        EventLog.logIfChanged(
+            "nav-zones", Tag.NAV,
+            "gesture zones: bottom ${settings.gestureBottomDp.value}dp, sides ${settings.gestureSideDp.value}dp " +
+                "(${settings.gestureBackEdges.value}) on ${screen.width()}x${screen.height()}",
+        )
+    }
+
+    private fun add(zone: Zone, w: Int, h: Int, gravity: Int, y: Int = 0) {
+        val params = WindowManager.LayoutParams(
+            w, h,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            this.gravity = gravity
+            this.y = y
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            fitInsetsTypes = 0
+            title = "Homeslice gestures ${zone.edge}"
+        }
+        runCatching { wm.addView(zone, params) }
+            .onSuccess { zones += zone }
+            .onFailure { EventLog.log(Tag.ERR, "gesture zone ${zone.edge} failed: $it") }
+    }
+
+    private fun removeZones() {
+        zones.forEach { runCatching { wm.removeView(it) } }
+        zones.clear()
+    }
+
+    fun onConfigurationChanged() {
+        if (zones.isNotEmpty() || settings.gestureNav.value) handler.post { refresh() }
+    }
+
+    private fun action(name: String, global: Int) {
+        val ok = service.performGlobalAction(global)
+        EventLog.log(Tag.NAV, "gesture: $name${if (ok) "" else " (refused)"}")
+    }
+
+    private fun switchToPrevious() {
+        val pkg = previousApp()
+        if (pkg == null) {
+            EventLog.log(Tag.NAV, "gesture: previous app (none known)")
+            return
+        }
+        val intent = service.packageManager.getLaunchIntentForPackage(pkg)
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        val ok = intent != null && runCatching { service.startActivity(intent) }.isSuccess
+        EventLog.log(Tag.NAV, "gesture: previous app $pkg${if (ok) "" else " (failed)"}")
+    }
+
+    private enum class Edge { BOTTOM, LEFT, RIGHT }
+
+    @SuppressLint("ViewConstructor")
+    private inner class Zone(val edge: Edge) : View(service) {
+        private val slop = 8 * density
+        private val upDistance = 56 * density
+        private val sideDistance = 64 * density
+        private val backDistance = 36 * density
+        private var downX = 0f
+        private var downY = 0f
+        private var downTime = 0L
+        private var mode = Mode.NONE
+        private var holdArmed = false
+        private var backArmed = false
+        private var tracker: VelocityTracker? = null
+        private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt() }
+        private val hold = Runnable {
+            if (mode == Mode.UP) {
+                holdArmed = true
+                tick()
+            }
+        }
+
+        private fun tick() {
+            if (settings.gestureHaptics.value) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (edge != Edge.BOTTOM || !settings.gestureHandle.value) return
+            val w = 108 * density
+            val h = 4 * density
+            val r = RectF((width - w) / 2, height - h - 8 * density, (width + w) / 2, height - 8 * density)
+            canvas.drawRoundRect(r, h, h, pillPaint)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX
+                    downY = e.rawY
+                    downTime = SystemClock.uptimeMillis()
+                    mode = Mode.NONE
+                    holdArmed = false
+                    backArmed = false
+                    tracker?.recycle()
+                    tracker = VelocityTracker.obtain().also { it.addMovement(e) }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    tracker?.addMovement(e)
+                    val dx = e.rawX - downX
+                    val up = downY - e.rawY
+                    when (edge) {
+                        Edge.BOTTOM -> bottomMove(dx, up)
+                        Edge.LEFT -> sideMove(dx, up)
+                        Edge.RIGHT -> sideMove(-dx, up)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    tracker?.addMovement(e)
+                    tracker?.computeCurrentVelocity(1000)
+                    val vy = -(tracker?.yVelocity ?: 0f) / density
+                    handler.removeCallbacks(hold)
+                    val dx = e.rawX - downX
+                    val up = downY - e.rawY
+                    val moved = abs(dx) > slop || abs(up) > slop
+                    when {
+                        !moved && SystemClock.uptimeMillis() - downTime < 400 -> passTap(e.rawX, e.rawY)
+                        edge == Edge.BOTTOM && holdArmed -> action("recents", AccessibilityService.GLOBAL_ACTION_RECENTS)
+                        edge == Edge.BOTTOM && mode == Mode.UP -> action("home", AccessibilityService.GLOBAL_ACTION_HOME)
+                        // A quick flick counts even if it's short.
+                        edge == Edge.BOTTOM && mode == Mode.NONE && up > slop * 2 && vy > 900 ->
+                            action("home (flick)", AccessibilityService.GLOBAL_ACTION_HOME)
+                        edge == Edge.BOTTOM && mode == Mode.SIDEWAYS && settings.gestureQuickSwitch.value -> switchToPrevious()
+                        edge != Edge.BOTTOM && backArmed -> action("back", AccessibilityService.GLOBAL_ACTION_BACK)
+                    }
+                    reset()
+                }
+                MotionEvent.ACTION_CANCEL -> reset()
+            }
+            return true
+        }
+
+        private fun bottomMove(dx: Float, up: Float) {
+            when (mode) {
+                Mode.NONE -> when {
+                    up > upDistance && up > abs(dx) -> {
+                        mode = Mode.UP
+                        tick()
+                        handler.postDelayed(hold, HOLD_MS)
+                    }
+                    abs(dx) > sideDistance && abs(dx) > up * 2 -> {
+                        mode = Mode.SIDEWAYS
+                        tick()
+                    }
+                }
+                // Still moving: restart the pause timer. Recents arms once the finger rests.
+                Mode.UP -> if (!holdArmed) {
+                    handler.removeCallbacks(hold)
+                    handler.postDelayed(hold, HOLD_MS)
+                }
+                Mode.SIDEWAYS -> Unit
+            }
+        }
+
+        private fun sideMove(inward: Float, up: Float) {
+            if (!backArmed && inward > backDistance && inward > abs(up)) {
+                backArmed = true
+                tick()
+            } else if (backArmed && inward < backDistance / 2) {
+                backArmed = false // pulled back: cancel
+            }
+        }
+
+        private fun reset() {
+            handler.removeCallbacks(hold)
+            tracker?.recycle()
+            tracker = null
+            mode = Mode.NONE
+            holdArmed = false
+            backArmed = false
+        }
+
+        /** Lets a tap reach what's under the zone: stop taking touches, replay the tap, take them again. */
+        private fun passTap(x: Float, y: Float) {
+            val params = layoutParams as? WindowManager.LayoutParams ?: return
+            fun touchable(on: Boolean) {
+                params.flags = if (on) params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                else params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                runCatching { wm.updateViewLayout(this, params) }
+            }
+            touchable(false)
+            val restore = Runnable { if (isAttachedToWindow) touchable(true) }
+            handler.postDelayed(restore, 600) // in case the replay never reports back
+            handler.postDelayed({
+                val stroke = GestureDescription.StrokeDescription(Path().apply { moveTo(x, y) }, 0, 40)
+                val sent = service.dispatchGesture(
+                    GestureDescription.Builder().addStroke(stroke).build(),
+                    object : AccessibilityService.GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            handler.removeCallbacks(restore)
+                            handler.postDelayed(restore, 50)
+                        }
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            handler.removeCallbacks(restore)
+                            handler.post(restore)
+                        }
+                    },
+                    handler,
+                )
+                if (!sent) EventLog.log(Tag.NAV, "tap pass-through refused (re-enable the accessibility service?)")
+            }, 32)
+        }
+    }
+
+    private enum class Mode { NONE, UP, SIDEWAYS }
+
+    private companion object {
+        const val HOLD_MS = 220L
+        const val NAV_KEY = NavBar.KEY
+    }
+}

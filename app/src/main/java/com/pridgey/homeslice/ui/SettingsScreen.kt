@@ -141,6 +141,9 @@ fun SettingsScreen(
             SwitchRow("Find hidden apps in search", "Hidden apps stay out of the list but still show up when you search", s.hiddenInSearch)
             HiddenApps(s, apps, generation)
 
+            Section("Gesture navigation")
+            GestureSettings(s)
+
             Section("Advanced")
             OutlinedButton(onClick = onOpenDebug) { Text("Debug and logs") }
             Spacer(Modifier.height(16.dp))
