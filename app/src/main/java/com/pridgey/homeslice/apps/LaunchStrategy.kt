@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.accessibility.AccessibilityWindowInfo
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
@@ -33,17 +34,37 @@ enum class LaunchStrategy(val label: String, val description: String) {
     ),
     ADJACENT(
         "Split-screen flag",
-        "Public flag that asks for split screen next to the current app. Personal-profile apps only.",
+        "Public flag that asks for split screen next to the current app, sent from the home screen. Personal-profile apps only.",
+    ),
+    DIRECT(
+        "Plain startActivity",
+        "Skip LauncherApps and start the app from the home screen directly, as many launchers do. Personal-profile apps only.",
+    ),
+    DIRECT_ANIMATED(
+        "Plain + opening animation",
+        "Same, plus the usual zoom-from-icon animation launchers attach. Personal-profile apps only.",
     ),
     ;
 
     companion object {
-        val DEFAULT = FREEFORM
+        val DEFAULT = DIRECT_ANIMATED
         fun fromName(name: String?): LaunchStrategy = entries.firstOrNull { it.name == name } ?: DEFAULT
     }
 }
 
+/** Where a tap came from: the view it landed in, and the icon's bounds in that view's window. */
+data class LaunchSource(val view: View, val iconInWindow: Rect?)
+
 internal object LaunchOptions {
+
+    /** The standard "zoom out of the icon" launch animation, when the icon's position is known. */
+    fun scaleUp(source: LaunchSource?): Bundle? {
+        val icon = source?.iconInWindow ?: return null
+        val origin = IntArray(2).also(source.view::getLocationInWindow)
+        return ActivityOptions.makeScaleUpAnimation(
+            source.view, icon.left - origin[0], icon.top - origin[1], icon.width(), icon.height(),
+        ).toBundle()
+    }
 
     /** Android's internal WindowConfiguration.WINDOWING_MODE_FREEFORM. */
     private const val WINDOWING_MODE_FREEFORM = 5

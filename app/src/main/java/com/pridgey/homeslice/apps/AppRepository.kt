@@ -158,27 +158,36 @@ class AppRepository(private val context: Context, private val settings: Launcher
     /**
      * @param freeArea the uncovered part of the screen (screen pixels) when another window
      *   covers the launcher, or null when nothing does. Only then does the launch strategy apply.
+     * @param source the view the tap came from (and the icon's bounds in its window). Launches
+     *   that call startActivity use the home activity behind this view as the caller, the way a
+     *   typical launcher does, rather than the application context.
      */
-    fun launch(entry: AppEntry, sourceBounds: Rect?, from: String, freeArea: Rect?) {
+    fun launch(entry: AppEntry, sourceBounds: Rect?, from: String, freeArea: Rect?, source: LaunchSource?) {
         val strategy = if (freeArea == null) LaunchStrategy.NORMAL else settings.launchStrategy.value
+        val caller: Context = source?.view?.context ?: context
         EventLog.log(
             Tag.LAUNCH,
             "launch ${entry.component.flattenToShortString()} (user ${serial(entry.user)}) from $from" +
                 " · strategy ${strategy.name}" +
                 (freeArea?.let { " · free area ${it.toShortString()}" } ?: " · nothing covering") +
-                (sourceBounds?.let { " · icon at ${it.toShortString()}" } ?: ""),
+                (sourceBounds?.let { " · icon at ${it.toShortString()}" } ?: "") +
+                " · caller ${caller.javaClass.simpleName}",
         )
-        val result = if (strategy == LaunchStrategy.ADJACENT && !entry.isWorkProfile) {
-            // LauncherApps can't take intent flags, so build the launch intent ourselves.
+        val usesStartActivity = strategy in setOf(LaunchStrategy.ADJACENT, LaunchStrategy.DIRECT, LaunchStrategy.DIRECT_ANIMATED)
+        val result = if (usesStartActivity && !entry.isWorkProfile) {
+            // The same intent LauncherApps would build, sent from the home activity itself.
+            var flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            if (strategy == LaunchStrategy.ADJACENT) flags = flags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
             val intent = Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(entry.component)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+                .addFlags(flags)
             intent.sourceBounds = sourceBounds
-            runCatching { context.startActivity(intent) }
+            val options = if (strategy == LaunchStrategy.DIRECT_ANIMATED) LaunchOptions.scaleUp(source) else null
+            runCatching { caller.startActivity(intent, options) }
         } else {
-            if (strategy == LaunchStrategy.ADJACENT) {
-                EventLog.log(Tag.LAUNCH, "split-screen flag not supported for work-profile apps; launching normally")
+            if (usesStartActivity) {
+                EventLog.log(Tag.LAUNCH, "${strategy.name} can't start work-profile apps; using LauncherApps")
             }
             val options = freeArea?.let { LaunchOptions.build(strategy, it) }
             runCatching { launcherApps.startMainActivity(entry.component, entry.user, sourceBounds, options) }

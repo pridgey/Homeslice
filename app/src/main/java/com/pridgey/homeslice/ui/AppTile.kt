@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.apps.AppEntry
 import com.pridgey.homeslice.apps.AppRepository
+import com.pridgey.homeslice.apps.LaunchSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -70,6 +71,11 @@ fun AppTile(
     val view = LocalView.current
     val freeArea = LocalFreeArea.current
 
+    fun boundsInWindow(): Rect? {
+        val b = coordinates[0]?.takeIf { it.isAttached }?.boundsInWindow() ?: return null
+        return Rect(b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt())
+    }
+
     fun boundsOnScreen(): Rect? {
         val c = coordinates[0]?.takeIf { it.isAttached } ?: return null
         val b = c.boundsInWindow()
@@ -90,7 +96,7 @@ fun AppTile(
                     onClickLabel = "Open ${entry.label}",
                     onLongClickLabel = "Options for ${entry.label}",
                     onClick = {
-                        repo.launch(entry, boundsOnScreen(), from, freeArea)
+                        repo.launch(entry, boundsOnScreen(), from, freeArea, LaunchSource(view, boundsInWindow()))
                         onLaunched()
                     },
                     onLongClick = { menuOpen = true },

@@ -28,11 +28,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.apps.AppEntry
 import com.pridgey.homeslice.apps.AppRepository
+import com.pridgey.homeslice.apps.LaunchSource
 import com.pridgey.homeslice.home.HomeStore
 
 @Composable
@@ -48,6 +50,7 @@ fun AppDrawer(
     val results = remember(apps, query) { filterApps(apps, query) }
     val close by rememberUpdatedState(onClose)
     val freeArea = LocalFreeArea.current
+    val view = LocalView.current
 
     Column(
         Modifier
@@ -88,7 +91,7 @@ fun AppDrawer(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = {
                 results.firstOrNull()?.let {
-                    repo.launch(it, null, "drawer search enter", freeArea)
+                    repo.launch(it, null, "drawer search enter", freeArea, LaunchSource(view, null))
                     close()
                 }
             }),
