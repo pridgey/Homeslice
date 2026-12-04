@@ -10,6 +10,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import com.pridgey.homeslice.log.EventLog
+import com.pridgey.homeslice.nav.NavBar
+import com.pridgey.homeslice.occlusion.OcclusionState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import com.pridgey.homeslice.settings.LauncherSettings
 
 class LauncherApp : Application() {
@@ -38,6 +43,23 @@ class LauncherApp : Application() {
         apps = AppRepository(this, settings, pairs).also { it.start() }
         split = SplitLauncher(this, apps)
         widgetHost = WidgetHost(this)
+        watchNavSafety()
+    }
+
+    /**
+     * If the button bar is hidden but the gesture service isn't running (HyperOS switched it
+     * off, or an update left it unbound), bring the buttons back so the phone stays usable.
+     */
+    private fun watchNavSafety() {
+        appScope.launch {
+            // At boot the service can take a few seconds to come up.
+            delay(8_000)
+            OcclusionState.serviceConnected.collectLatest { running ->
+                if (running) return@collectLatest
+                delay(2_000)
+                NavBar.restoreIfStranded(this@LauncherApp, OcclusionState.serviceConnected.value, "gesture service not running")
+            }
+        }
     }
 
     override fun onTrimMemory(level: Int) {
