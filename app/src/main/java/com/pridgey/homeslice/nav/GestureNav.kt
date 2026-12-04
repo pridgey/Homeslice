@@ -222,11 +222,15 @@ class GestureNav(
         private val upDistance = 56 * density
         private val sideDistance = 64 * density
         private val backDistance = 36 * density
+        private val restSlop = 12 * density
         private var downX = 0f
         private var downY = 0f
         private var downTime = 0L
         private var mode = Mode.NONE
         private var holdArmed = false
+        /** Where the finger last "settled"; small jitter around it doesn't count as moving. */
+        private var anchorX = 0f
+        private var anchorY = 0f
         private var backArmed = false
         private var tracker: VelocityTracker? = null
         private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt() }
@@ -267,7 +271,7 @@ class GestureNav(
                     val dx = e.rawX - downX
                     val up = downY - e.rawY
                     when (edge) {
-                        Edge.BOTTOM -> bottomMove(dx, up)
+                        Edge.BOTTOM -> bottomMove(dx, up, e.rawX, e.rawY)
                         Edge.LEFT -> sideMove(dx, up)
                         Edge.RIGHT -> sideMove(-dx, up)
                     }
@@ -283,6 +287,9 @@ class GestureNav(
                     when {
                         !moved && SystemClock.uptimeMillis() - downTime < 400 -> passTap(e.rawX, e.rawY)
                         edge == Edge.BOTTOM && holdArmed -> action("recents", AccessibilityService.GLOBAL_ACTION_RECENTS)
+                        // Swiped up and slowed to a stop before letting go also means Recents.
+                        edge == Edge.BOTTOM && mode == Mode.UP && abs(vy) < SLOW_RELEASE_DP ->
+                            action("recents (slow release)", AccessibilityService.GLOBAL_ACTION_RECENTS)
                         edge == Edge.BOTTOM && mode == Mode.UP -> action("home", AccessibilityService.GLOBAL_ACTION_HOME)
                         // A quick flick counts even if it's short.
                         edge == Edge.BOTTOM && mode == Mode.NONE && up > slop * 2 && vy > 900 ->
@@ -297,12 +304,14 @@ class GestureNav(
             return true
         }
 
-        private fun bottomMove(dx: Float, up: Float) {
+        private fun bottomMove(dx: Float, up: Float, x: Float, y: Float) {
             when (mode) {
                 Mode.NONE -> when {
                     up > upDistance && up > abs(dx) -> {
                         mode = Mode.UP
                         tick()
+                        anchorX = x
+                        anchorY = y
                         handler.postDelayed(hold, HOLD_MS)
                     }
                     abs(dx) > sideDistance && abs(dx) > up * 2 -> {
@@ -310,8 +319,10 @@ class GestureNav(
                         tick()
                     }
                 }
-                // Still moving: restart the pause timer. Recents arms once the finger rests.
-                Mode.UP -> if (!holdArmed) {
+                // Restart the pause timer only on real movement; a resting finger still jitters a little.
+                Mode.UP -> if (!holdArmed && abs(x - anchorX) + abs(y - anchorY) > restSlop) {
+                    anchorX = x
+                    anchorY = y
                     handler.removeCallbacks(hold)
                     handler.postDelayed(hold, HOLD_MS)
                 }
@@ -372,7 +383,9 @@ class GestureNav(
     private enum class Mode { NONE, UP, SIDEWAYS }
 
     private companion object {
-        const val HOLD_MS = 220L
+        const val HOLD_MS = 180L
+        /** Release speed (dp/s) below which an upward swipe counts as "stopped". */
+        const val SLOW_RELEASE_DP = 250f
         const val VERIFY_MS = 30_000L
         const val NAV_KEY = NavBar.KEY
     }
