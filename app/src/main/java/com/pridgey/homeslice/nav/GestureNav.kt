@@ -4,6 +4,7 @@ import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.annotation.SuppressLint
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,6 +26,7 @@ import android.view.View
 import android.view.WindowManager
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
+import com.pridgey.homeslice.occlusion.OcclusionService
 import com.pridgey.homeslice.settings.LauncherSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +61,28 @@ object NavBar {
     fun restoreIfStranded(context: Context, serviceRunning: Boolean, why: String) {
         if (serviceRunning || !buttonsHidden(context) || !canWrite(context)) return
         setButtonsHidden(context, false, "safety: $why")
+    }
+
+    /** Whether Homeslice's accessibility service is switched on in system settings. */
+    fun serviceEnabled(context: Context): Boolean {
+        val own = ComponentName(context, OcclusionService::class.java)
+        val list = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        return list.split(':').any { ComponentName.unflattenFromString(it) == own }
+    }
+
+    /** Switches Homeslice's accessibility service back on (needs the same adb grant). */
+    fun enableService(context: Context, why: String): Boolean {
+        if (!canWrite(context) || serviceEnabled(context)) return false
+        val own = ComponentName(context, OcclusionService::class.java).flattenToString()
+        val cr = context.contentResolver
+        val ok = runCatching {
+            val list = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            val next = (list.split(':').filter { it.isNotBlank() } + own).joinToString(":")
+            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, next)
+            Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        }
+        EventLog.log(Tag.A11Y, "accessibility service re-enabled ($why): ${if (ok.isSuccess) "ok" else ok.exceptionOrNull()}")
+        return ok.isSuccess
     }
 
     fun setButtonsHidden(context: Context, hidden: Boolean, why: String): Boolean {

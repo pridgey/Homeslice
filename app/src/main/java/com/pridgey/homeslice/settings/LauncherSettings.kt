@@ -104,6 +104,8 @@ class LauncherSettings(context: Context) {
     val gestureBackEdges = string("gesture_back_edges", "BOTH") // BOTH | LEFT | RIGHT | NONE
     /** Set once a gesture has actually worked; until then hidden buttons come back after 30 s. */
     val gestureVerified = bool("gesture_verified", false)
+    /** Turn the accessibility service back on when HyperOS switches it off (needs the adb grant). */
+    val keepServiceOn = bool("keep_service_on", true)
 
     // ---- App drawer ----
     val hiddenApps = stringSet("hidden_apps")

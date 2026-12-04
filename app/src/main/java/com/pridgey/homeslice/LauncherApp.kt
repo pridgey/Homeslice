@@ -54,10 +54,22 @@ class LauncherApp : Application() {
         appScope.launch {
             // At boot the service can take a few seconds to come up.
             delay(8_000)
+            val revivals = ArrayDeque<Long>()
             OcclusionState.serviceConnected.collectLatest { running ->
                 if (running) return@collectLatest
                 delay(2_000)
-                NavBar.restoreIfStranded(this@LauncherApp, OcclusionState.serviceConnected.value, "gesture service not running")
+                if (OcclusionState.serviceConnected.value) return@collectLatest
+                val enabled = NavBar.serviceEnabled(this@LauncherApp)
+                EventLog.log(EventLog.Tag.A11Y, "service not running; ${if (enabled) "still enabled in settings" else "switched OFF in settings"}")
+                NavBar.restoreIfStranded(this@LauncherApp, false, "gesture service not running")
+                // Turn it back on, but give up if something keeps turning it off, so we never fight you.
+                val now = System.currentTimeMillis()
+                while (revivals.isNotEmpty() && now - revivals.first() > 10 * 60_000) revivals.removeFirst()
+                if (!enabled && settings.keepServiceOn.value && revivals.size < 3) {
+                    if (NavBar.enableService(this@LauncherApp, "found switched off")) revivals.addLast(now)
+                } else if (!enabled && revivals.size >= 3) {
+                    EventLog.logIfChanged("a11y-giveup", EventLog.Tag.A11Y, "accessibility turned off 3 times in 10 minutes; leaving it off")
+                }
             }
         }
     }

@@ -93,6 +93,13 @@ fun GestureSettings(s: LauncherSettings) {
         }
     }
 
+    if (granted) {
+        Toggle(
+            "Keep the accessibility service on",
+            "HyperOS sometimes switches it off. Homeslice turns it back on (and gives up if it's switched off 3 times in 10 minutes). Turn this off before disabling the service yourself.",
+            s.keepServiceOn,
+        )
+    }
     Toggle("Homeslice gestures", if (serviceOn) null else "Needs the accessibility service", enabled, serviceOn) {
         if (it) s.gestureVerified.set(false) // re-arm the 30-second safety check
         s.gestureNav.set(it)
