@@ -68,6 +68,7 @@ fun AppTile(
     var menuOpen by remember { mutableStateOf(false) }
     val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val view = LocalView.current
+    val freeArea = LocalFreeArea.current
 
     fun boundsOnScreen(): Rect? {
         val c = coordinates[0]?.takeIf { it.isAttached } ?: return null
@@ -89,7 +90,7 @@ fun AppTile(
                     onClickLabel = "Open ${entry.label}",
                     onLongClickLabel = "Options for ${entry.label}",
                     onClick = {
-                        repo.launch(entry, boundsOnScreen(), from)
+                        repo.launch(entry, boundsOnScreen(), from, freeArea)
                         onLaunched()
                     },
                     onLongClick = { menuOpen = true },

@@ -20,7 +20,7 @@ class LauncherApp : Application() {
         installCrashLogger()
         settings = LauncherSettings(this)
         home = HomeStore(this)
-        apps = AppRepository(this).also { it.start() }
+        apps = AppRepository(this, settings).also { it.start() }
     }
 
     override fun onTrimMemory(level: Int) {

@@ -47,6 +47,7 @@ fun AppDrawer(
     val pinned by home.pinned.collectAsStateWithLifecycle()
     val results = remember(apps, query) { filterApps(apps, query) }
     val close by rememberUpdatedState(onClose)
+    val freeArea = LocalFreeArea.current
 
     Column(
         Modifier
@@ -87,7 +88,7 @@ fun AppDrawer(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = {
                 results.firstOrNull()?.let {
-                    repo.launch(it, null, "drawer search enter")
+                    repo.launch(it, null, "drawer search enter", freeArea)
                     close()
                 }
             }),

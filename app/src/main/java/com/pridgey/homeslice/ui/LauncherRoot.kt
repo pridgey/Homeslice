@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +50,12 @@ import com.pridgey.homeslice.occlusion.OcclusionState
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
+
+/**
+ * The free part of the screen (screen pixels) while another window covers the launcher,
+ * or null when nothing does. Tiles read it so new apps can be asked to open there.
+ */
+val LocalFreeArea = staticCompositionLocalOf<Rect?> { null }
 
 private val MIN_AREA_WIDTH = 200.dp
 private val MIN_AREA_HEIGHT = 240.dp
@@ -142,7 +150,9 @@ fun LauncherRoot(
         pinnedKeys.mapNotNull { byKey[it] }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    val freeArea = if (plan.mode == "reflowed") plan.area else null
+
+    CompositionLocalProvider(LocalFreeArea provides freeArea) { Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -202,7 +212,7 @@ fun LauncherRoot(
                 onExportLog = onExportLog,
             )
         }
-    }
+    } }
 }
 
 /** Logs system bar, cutout and keyboard insets whenever they change. */

@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import com.pridgey.homeslice.log.EventLog
+import com.pridgey.homeslice.settings.LauncherSettings
 import com.pridgey.homeslice.log.EventLog.Tag
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,7 @@ data class AppEntry(
  * Every launchable activity across all profiles (personal, work, private space),
  * kept current through LauncherApps callbacks, plus icons, launching and shortcuts.
  */
-class AppRepository(private val context: Context) {
+class AppRepository(private val context: Context, private val settings: LauncherSettings) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val userManager = context.getSystemService(UserManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -154,14 +155,37 @@ class AppRepository(private val context: Context) {
 
     // ---- Actions ----
 
-    fun launch(entry: AppEntry, sourceBounds: Rect?, from: String) {
+    /**
+     * @param freeArea the uncovered part of the screen (screen pixels) when another window
+     *   covers the launcher, or null when nothing does. Only then does the launch strategy apply.
+     */
+    fun launch(entry: AppEntry, sourceBounds: Rect?, from: String, freeArea: Rect?) {
+        val strategy = if (freeArea == null) LaunchStrategy.NORMAL else settings.launchStrategy.value
         EventLog.log(
             Tag.LAUNCH,
             "launch ${entry.component.flattenToShortString()} (user ${serial(entry.user)}) from $from" +
+                " · strategy ${strategy.name}" +
+                (freeArea?.let { " · free area ${it.toShortString()}" } ?: " · nothing covering") +
                 (sourceBounds?.let { " · icon at ${it.toShortString()}" } ?: ""),
         )
-        runCatching { launcherApps.startMainActivity(entry.component, entry.user, sourceBounds, null) }
-            .onFailure { EventLog.log(Tag.ERR, "launch failed for ${entry.key}: $it") }
+        val result = if (strategy == LaunchStrategy.ADJACENT && !entry.isWorkProfile) {
+            // LauncherApps can't take intent flags, so build the launch intent ourselves.
+            val intent = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(entry.component)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+            intent.sourceBounds = sourceBounds
+            runCatching { context.startActivity(intent) }
+        } else {
+            if (strategy == LaunchStrategy.ADJACENT) {
+                EventLog.log(Tag.LAUNCH, "split-screen flag not supported for work-profile apps; launching normally")
+            }
+            val options = freeArea?.let { LaunchOptions.build(strategy, it) }
+            runCatching { launcherApps.startMainActivity(entry.component, entry.user, sourceBounds, options) }
+        }
+        result
+            .onSuccess { LaunchOptions.checkOutcome(entry.packageName, strategy, freeArea) }
+            .onFailure { EventLog.log(Tag.ERR, "launch failed for ${entry.key} [${strategy.name}]: $it") }
     }
 
     fun openAppInfo(entry: AppEntry) {

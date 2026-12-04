@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
@@ -26,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -44,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.LauncherApp
+import com.pridgey.homeslice.apps.LaunchStrategy
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
 import com.pridgey.homeslice.occlusion.LayoutPlan
@@ -105,6 +110,7 @@ private fun DebugControls(
     val reflow by app.settings.reflowEnabled.collectAsStateWithLifecycle()
     val ignoreSmall by app.settings.ignoreSmallWindows.collectAsStateWithLifecycle()
     val overlay by app.settings.debugOverlay.collectAsStateWithLifecycle()
+    val strategy by app.settings.launchStrategy.collectAsStateWithLifecycle()
     var marker by remember { mutableStateOf("") }
 
     Column(
@@ -157,6 +163,35 @@ private fun DebugControls(
         SettingRow("Move content out from under other windows", reflow, app.settings::setReflowEnabled)
         SettingRow("Ignore small windows (picture-in-picture, bubbles)", ignoreSmall, app.settings::setIgnoreSmallWindows)
         SettingRow("Show window outlines", overlay, app.settings::setDebugOverlay)
+
+        HorizontalDivider()
+        Text("Opening apps next to a side window", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Used only while another window covers part of the screen. Try each one; the log's " +
+                "\"outcome\" line says where the app actually opened.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Column(Modifier.selectableGroup()) {
+            LaunchStrategy.entries.forEach { option ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = option == strategy,
+                            onClick = { app.settings.setLaunchStrategy(option) },
+                            role = Role.RadioButton,
+                        )
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = option == strategy, onClick = null)
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text(option.label)
+                        Text(option.description, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
 
         HorizontalDivider()
         Text("Add a marker", style = MaterialTheme.typography.titleMedium)
