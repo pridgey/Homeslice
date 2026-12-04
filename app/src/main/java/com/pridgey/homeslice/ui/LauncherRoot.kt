@@ -1,11 +1,13 @@
 package com.pridgey.homeslice.ui
 
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.graphics.Rect
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,7 +39,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +72,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -84,10 +89,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.LauncherApp
+import com.pridgey.homeslice.apps.AppEntry
+import com.pridgey.homeslice.home.HomeItem
+import com.pridgey.homeslice.home.ItemType
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
 import com.pridgey.homeslice.occlusion.LayoutPlanner
 import com.pridgey.homeslice.occlusion.OcclusionState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -111,11 +120,13 @@ fun LauncherRoot(
     homePresses: SharedFlow<Unit>,
     isDefaultHome: StateFlow<Boolean>,
     onRequestDefaultHome: () -> Unit,
+    onAddWidget: (AppWidgetProviderInfo, Int, Int) -> Unit,
     onExportLog: () -> Unit,
 ) {
     val defaultHome by isDefaultHome.collectAsStateWithLifecycle()
     val apps by app.apps.apps.collectAsStateWithLifecycle()
-    val pinnedKeys by app.home.pinned.collectAsStateWithLifecycle()
+    val layouts by app.home.layouts.collectAsStateWithLifecycle()
+    val generation by app.apps.iconGeneration.collectAsStateWithLifecycle()
     val reflowEnabled by app.settings.reflowEnabled.collectAsStateWithLifecycle()
     val ignoreSmall by app.settings.ignoreSmallWindows.collectAsStateWithLifecycle()
     val overlay by app.settings.debugOverlay.collectAsStateWithLifecycle()
@@ -126,48 +137,57 @@ fun LauncherRoot(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
-    // ---- Drawer state: 0 = closed, 1 = open. Follows the finger, then springs. ----
-    val drawer = remember { Animatable(0f) }
+    // ---- Drawer state: 0 = closed, 1 = open. Drags set it directly; releases spring it. ----
+    var drawer by remember { mutableFloatStateOf(0f) }
+    val settleJob = remember { arrayOfNulls<Job>(1) }
     var areaHeightPx by remember { mutableFloatStateOf(1f) }
     var query by rememberSaveable { mutableStateOf("") }
     var focusSearchToken by remember { mutableIntStateOf(0) }
     var debugOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
+    var editMode by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var pairFirst by remember { mutableStateOf<AppEntry?>(null) }
     val gridState = rememberLazyGridState()
-    val drawerShown by remember { derivedStateOf { drawer.value > 0f } }
+    val drawerShown by remember { derivedStateOf { drawer > 0f } }
+
+    fun animateDrawer(target: Float, velocity: Float = 0f) {
+        settleJob[0]?.cancel()
+        settleJob[0] = scope.launch {
+            animate(drawer, target, velocity, Motion.drawer) { value, _ -> drawer = value }
+        }
+    }
 
     fun dragDrawerBy(deltaPx: Float) {
-        scope.launch { drawer.snapTo((drawer.value - deltaPx / areaHeightPx).coerceIn(0f, 1f)) }
+        settleJob[0]?.cancel()
+        drawer = (drawer - deltaPx / areaHeightPx).coerceIn(0f, 1f)
     }
 
     fun settleDrawer(velocityPx: Float) {
-        scope.launch {
-            val v = -velocityPx / areaHeightPx
-            val target = when {
-                v > FLING_THRESHOLD -> 1f
-                v < -FLING_THRESHOLD -> 0f
-                drawer.value > 0.5f -> 1f
-                else -> 0f
-            }
-            drawer.animateTo(target, Motion.drawer, initialVelocity = v)
+        val v = -velocityPx / areaHeightPx
+        val target = when {
+            v > FLING_THRESHOLD -> 1f
+            v < -FLING_THRESHOLD -> 0f
+            drawer > 0.5f -> 1f
+            else -> 0f
         }
+        animateDrawer(target, v)
     }
 
     fun openDrawer(focusSearch: Boolean) {
         if (focusSearch) focusSearchToken++
-        scope.launch { drawer.animateTo(1f, Motion.drawer) }
+        animateDrawer(1f)
     }
 
-    fun closeDrawer() {
-        scope.launch { drawer.animateTo(0f, Motion.drawer) }
-    }
+    fun closeDrawer() = animateDrawer(0f)
 
     // Lets the app list hand drags to the sheet: pull down at the top to close, and finish
     // opening a half-open sheet before the list starts scrolling.
     val sheetScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y < 0 && drawer.value < 1f) {
+                if (source == NestedScrollSource.UserInput && available.y < 0 && drawer < 1f) {
                     dragDrawerBy(available.y)
                     return Offset(0f, available.y)
                 }
@@ -183,7 +203,7 @@ fun LauncherRoot(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (drawer.value < 1f) {
+                if (drawer < 1f) {
                     settleDrawer(available.y)
                     return available
                 }
@@ -196,6 +216,7 @@ fun LauncherRoot(
         EventLog.log(Tag.LIFE, if (drawerShown) "drawer opening" else "drawer closed")
         if (!drawerShown) {
             query = ""
+            pairFirst = null
             focusManager.clearFocus()
             keyboard?.hide()
             gridState.scrollToItem(0)
@@ -206,15 +227,21 @@ fun LauncherRoot(
         homePresses.collect {
             menuOpen = false
             debugOpen = false
+            settingsOpen = false
+            pickerOpen = false
+            editMode = false
             closeDrawer()
         }
     }
 
-    BackHandler(enabled = drawerShown || debugOpen || menuOpen) {
+    BackHandler(enabled = drawerShown || debugOpen || menuOpen || settingsOpen || pickerOpen || editMode) {
         when {
             debugOpen -> debugOpen = false
+            pickerOpen -> pickerOpen = false
+            settingsOpen -> settingsOpen = false
             menuOpen -> menuOpen = false
-            else -> closeDrawer()
+            drawerShown -> closeDrawer()
+            else -> editMode = false
         }
     }
 
@@ -276,17 +303,56 @@ fun LauncherRoot(
         }
     }
 
-    val pinnedApps = remember(apps, pinnedKeys) {
-        val byKey = apps.associateBy { it.key }
-        pinnedKeys.mapNotNull { byKey[it] }
+    val appsByKey = remember(apps) { apps.associateBy { it.key } }
+    val density2 = LocalDensity.current
+
+    fun removeItem(item: HomeItem) {
+        app.home.remove(item.id)
+        if (item.type == ItemType.WIDGET && item.widgetId >= 0) {
+            runCatching { app.widgetHost.deleteAppWidgetId(item.widgetId) }
+        }
     }
+
+    /** Works out a widget's starting size in cells from its declared size and today's cells. */
+    fun addWidget(info: AppWidgetProviderInfo) {
+        pickerOpen = false
+        val areaWidthDp = with(density2) { shownArea.width().toDp() }
+        val areaHeightDp = with(density2) { shownArea.height().toDp() }
+        val wide = areaWidthDp >= WIDE_LAYOUT_MIN_WIDTH
+        val cols = if (wide) app.settings.wideColumns.value else app.settings.narrowColumns.value
+        val rows = if (wide) app.settings.wideRows.value else app.settings.narrowRows.value
+        val cellW = (areaWidthDp.value / cols).coerceAtLeast(1f)
+        val cellH = (areaHeightDp.value / rows).coerceAtLeast(1f)
+        val minW = with(density2) { info.minWidth.toDp().value }
+        val minH = with(density2) { info.minHeight.toDp().value }
+        val w = if (info.targetCellWidth > 0) info.targetCellWidth else kotlin.math.ceil(minW / cellW).toInt()
+        val h = if (info.targetCellHeight > 0) info.targetCellHeight else kotlin.math.ceil(minH / cellH).toInt()
+        onAddWidget(info, w.coerceIn(1, cols), h.coerceIn(1, rows))
+    }
+
+    // Remembered so tiles reading it don't recompose every time the root does.
+    val actions = remember(pairFirst) { LauncherActions(
+        app = app,
+        pairFirst = pairFirst,
+        startPairPick = { first ->
+            pairFirst = first
+            query = ""
+            openDrawer(focusSearch = false)
+        },
+        finishPairPick = { second, source ->
+            val first = pairFirst
+            pairFirst = null
+            closeDrawer()
+            if (first != null) app.split.launchPair(first, second, source)
+        },
+    ) }
     val freeArea = if (plan.mode == "reflowed") plan.area else null
     val homeDrag = rememberDraggableState { delta ->
         // Upward drags pull the drawer open; once it's moving, follow both ways.
-        if (delta < 0 || drawer.value > 0f) dragDrawerBy(delta)
+        if (delta < 0 || drawer > 0f) dragDrawerBy(delta)
     }
 
-    CompositionLocalProvider(LocalFreeArea provides freeArea) {
+    CompositionLocalProvider(LocalFreeArea provides freeArea, LocalActions provides actions) {
         Box(Modifier.fillMaxSize()) {
             // The inset box excludes the keyboard on purpose: the keyboard sliding in shouldn't
             // re-plan the whole layout every frame. The drawer pads for it on its own.
@@ -312,39 +378,55 @@ fun LauncherRoot(
                             .onSizeChanged { areaHeightPx = it.height.toFloat().coerceAtLeast(1f) },
                     ) {
                         HomeScreen(
-                            pinned = pinnedApps,
-                            repo = app.apps,
-                            home = app.home,
+                            layouts = layouts,
+                            appsByKey = appsByKey,
+                            generation = generation,
                             isDefaultHome = defaultHome,
                             onRequestDefaultHome = onRequestDefaultHome,
+                            editMode = editMode,
+                            onEnterEdit = { editMode = true },
+                            onExitEdit = { editMode = false },
+                            onAddWidget = { pickerOpen = true },
                             onSearch = { openDrawer(focusSearch = true) },
                             onOpenMenu = { menuOpen = true },
+                            onRemove = ::removeItem,
                             modifier = Modifier
                                 .draggable(
                                     state = homeDrag,
                                     orientation = Orientation.Vertical,
+                                    enabled = !editMode,
                                     onDragStopped = { velocity -> settleDrawer(velocity) },
                                 )
                                 .graphicsLayer {
                                     // Home recedes as the drawer comes up.
-                                    val p = drawer.value
+                                    val p = drawer
                                     alpha = 1f - p
                                     scaleX = 1f - 0.06f * p
                                     scaleY = 1f - 0.06f * p
                                 },
                         )
 
-                        if (drawerShown) {
+                        // The drawer stays composed so opening it never builds the grid from
+                        // scratch; while closed it simply isn't placed (not drawn, not touchable).
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    layout(placeable.width, placeable.height) {
+                                        if (drawer > 0f) placeable.place(0, 0)
+                                    }
+                                },
+                        ) {
                             Box(
                                 Modifier
                                     .fillMaxSize()
-                                    .graphicsLayer { alpha = drawer.value }
+                                    .graphicsLayer { alpha = drawer }
                                     .background(Color.Black.copy(alpha = 0.3f)),
                             )
                             AppDrawer(
                                 apps = apps,
-                                repo = app.apps,
-                                home = app.home,
+                                generation = generation,
                                 query = query,
                                 onQueryChange = { query = it },
                                 gridState = gridState,
@@ -355,7 +437,7 @@ fun LauncherRoot(
                                 onClose = { closeDrawer() },
                                 modifier = Modifier
                                     .padding(top = 8.dp)
-                                    .graphicsLayer { translationY = (1f - drawer.value) * size.height }
+                                    .graphicsLayer { translationY = (1f - drawer) * size.height }
                                     .imePadding(),
                             )
                         }
@@ -363,9 +445,17 @@ fun LauncherRoot(
                         HomeMenu(
                             visible = menuOpen,
                             onDismiss = { menuOpen = false },
-                            onDebug = {
+                            onAddWidget = {
                                 menuOpen = false
-                                debugOpen = true
+                                pickerOpen = true
+                            },
+                            onEditHome = {
+                                menuOpen = false
+                                editMode = true
+                            },
+                            onSettings = {
+                                menuOpen = false
+                                settingsOpen = true
                             },
                         )
                     }
@@ -374,6 +464,33 @@ fun LauncherRoot(
 
             if (overlay) {
                 DebugOverlay(plan = plan, windows = windows, ownPackage = view.context.packageName, serviceConnected = serviceConnected)
+            }
+
+            if (settingsOpen) {
+                SettingsScreen(
+                    apps = apps,
+                    generation = generation,
+                    onEditHome = {
+                        settingsOpen = false
+                        editMode = true
+                    },
+                    onOpenDebug = {
+                        settingsOpen = false
+                        debugOpen = true
+                    },
+                    onClose = { settingsOpen = false },
+                )
+            }
+
+            if (pickerOpen) {
+                WidgetPicker(
+                    onPickBuiltin = { builtin ->
+                        pickerOpen = false
+                        app.home.addBuiltin(builtin)
+                    },
+                    onPickWidget = ::addWidget,
+                    onClose = { pickerOpen = false },
+                )
             }
 
             if (debugOpen) {
@@ -394,7 +511,13 @@ fun LauncherRoot(
 
 /** Long-press on empty home space: a small card of launcher actions. */
 @Composable
-private fun HomeMenu(visible: Boolean, onDismiss: () -> Unit, onDebug: () -> Unit) {
+private fun HomeMenu(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onAddWidget: () -> Unit,
+    onEditHome: () -> Unit,
+    onSettings: () -> Unit,
+) {
     val context = LocalContext.current
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
         Box(
@@ -418,13 +541,15 @@ private fun HomeMenu(visible: Boolean, onDismiss: () -> Unit, onDebug: () -> Uni
                         .fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(vertical = 8.dp)) {
-                        MenuRow(Icons.Filled.Settings, "Home app settings") {
+                        MenuRow(Icons.Filled.Add, "Add widget", onAddWidget)
+                        MenuRow(Icons.Filled.Edit, "Edit home screen", onEditHome)
+                        MenuRow(Icons.Filled.Settings, "Homeslice settings", onSettings)
+                        MenuRow(Icons.Filled.Home, "Default home app") {
                             onDismiss()
                             runCatching {
                                 context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }
                         }
-                        MenuRow(Icons.Filled.Build, "Debug and logs", onDebug)
                     }
                 }
             }

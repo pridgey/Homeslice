@@ -1,6 +1,6 @@
 name: Build APK
 
-# Every push: debug APK (run artifact).
+# Every push: release APK built with R8 (run artifact).
 # Pushes to main also publish a GitHub Release with the APK attached.
 
 on:
@@ -45,15 +45,15 @@ jobs:
             echo "SIGNING_STORE_FILE=$RUNNER_TEMP/homeslice.jks" >> "$GITHUB_ENV"
           fi
 
-      - name: Build debug APK
+      - name: Build release APK
         env:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew assembleDebug --no-daemon -PbuildNumber=${{ github.run_number }}
+        run: ./gradlew assembleRelease --no-daemon -PbuildNumber=${{ github.run_number }}
 
       - name: Name APK
-        run: mv app/build/outputs/apk/debug/app-debug.apk "homeslice-$VERSION.apk"
+        run: mv app/build/outputs/apk/release/app-release.apk "homeslice-$VERSION.apk"
 
       # Uploaded unzipped, so the download is the installable APK itself.
       - name: Upload APK

@@ -2,19 +2,21 @@
 
 A deliberately small launcher for the Xiaomi 18 Fold. It has a normal home grid and a normal app drawer, and one new idea: when another app window covers part of the screen, the home screen and drawer move into the space that's left. Everything it sees is logged, so we can learn how HyperOS handles side, split and floating windows before building more.
 
-## What's in v1
+## Features
 
-- **Home grid.** Pinned apps flow into as many columns as fit the space. Long-press an app in the drawer and choose *Add to home*.
-- **App drawer.** Swipe up on home or tap *Apps*. It has search (Enter opens the top match) and shows apps from every profile, including work and private space. Pull the handle down, press Back or press Home to close it.
-- **Long-press menu.** App shortcuts, add to or remove from home, App info, Uninstall.
-- **Occlusion-aware layout.** An accessibility service reads where other windows are. The launcher picks the largest uncovered rectangle and animates its content there. It falls back to full width if tracking is off or the free space is under 200 × 240 dp.
-- **Logging.** Lifecycle, configuration, window metrics, fold state, insets, the full window list, layout decisions, app changes, launches, crashes, plus markers you add by hand.
-- **Debug panel** (the *Debug* button on home). Tracking status, switches, quick markers, log viewer, log export.
-- **Window outlines overlay.** Orange marks windows being avoided, green the launcher's own window, grey anything else, and a dashed blue line the area the launcher chose.
+- **Grid home with two layouts.** A wide grid for the unfolded screen and a narrow one for the cover screen and for the half-width launcher next to a side app. Each has its own size and positions; adding or removing something does it in both. Grid sizes are in settings.
+- **Move and resize.** Long-press an app and keep holding to drag it; drop it on another icon to swap. Long-press a widget or empty space and choose *Edit home screen* to move anything, resize widgets from the corner dot, or remove items. *Lock layout* stops accidental drags.
+- **Widgets.** Any installed app's widgets, plus built-in Clock and Battery widgets. Long-press empty space, then *Add widget*.
+- **Icon styles.** Icon packs in the ADW format (anything that works with Nova or Lawnchair), seven shapes for adaptive icons, themed (monochrome) icons tinted to the wallpaper, matching plates for legacy icons, icon size, and labels on/off for home and drawer.
+- **Hidden apps.** Long-press an app, *Hide from app drawer*. Unhide from settings. Hidden apps can still be found by search (switchable).
+- **Side by side.** Long-press an app: *Open side by side* suggests apps you've used next to it (learned from the window list) or open often, or lets you choose one from the drawer. Homeslice opens the first app, asks the system for split screen, then opens the second in the other half. Needs window tracking on.
+- **Occlusion-aware layout.** When another window covers part of the screen, home and the drawer move into the space left.
+- **App drawer** with search, a sheet that follows your finger, and the zoom-from-icon launch animation.
+- **Logging and a debug panel** (Settings › Debug and logs) for working out what HyperOS does.
 
 ## Get the APK
 
-Every push to `main` publishes a GitHub Release (`v0.1.<run number>`) with the APK attached; see the Releases page. Pushes to other branches build the APK as a run artifact only (Actions tab → run → Artifacts).
+Every push to `main` publishes a GitHub Release (`v0.1.<run number>`) with the APK attached; see the Releases page. Pushes to other branches build the APK as a run artifact only (Actions tab → run → Artifacts). CI builds the release variant with R8, which is much smoother than a debug build.
 
 **One-time signing setup:** run `scripts/setup-signing.sh` (needs `keytool`, `openssl` and an authenticated `gh`). It creates a signing key in `~/.android/homeslice-signing/` and stores it in the repo's Actions secrets. Until then, CI builds use a throwaway key and each new APK has to be installed fresh (uninstall first). Keep a backup of that folder: lose the key and you'll have to reinstall.
 

@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,7 +53,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.apps.AppEntry
 import com.pridgey.homeslice.apps.AppRepository
 import com.pridgey.homeslice.apps.LaunchSource
-import com.pridgey.homeslice.home.HomeStore
 
 /**
  * The app drawer: a sheet that follows your finger up from the bottom of the launcher's area.
@@ -63,8 +63,7 @@ import com.pridgey.homeslice.home.HomeStore
 @Composable
 fun AppDrawer(
     apps: List<AppEntry>,
-    repo: AppRepository,
-    home: HomeStore,
+    generation: Int,
     query: String,
     onQueryChange: (String) -> Unit,
     gridState: LazyGridState,
@@ -75,14 +74,28 @@ fun AppDrawer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val pinned by home.pinned.collectAsStateWithLifecycle()
-    val results = remember(apps, query) { filterApps(apps, query) }
+    val actions = LocalActions.current
+    val settings = actions.app.settings
+    val hidden by settings.hiddenApps.state.collectAsStateWithLifecycle()
+    val hiddenInSearch by settings.hiddenInSearch.state.collectAsStateWithLifecycle()
+    val iconScale by settings.iconScale.state.collectAsStateWithLifecycle()
+    val labels by settings.drawerLabels.state.collectAsStateWithLifecycle()
+    val results = remember(apps, query, hidden, hiddenInSearch) {
+        // Hidden apps never appear in the list; they can still be found by searching if allowed.
+        val visible = if (query.isNotBlank() && hiddenInSearch) apps else apps.filter { it.key !in hidden }
+        filterApps(visible, query)
+    }
     val close by rememberUpdatedState(onClose)
     val freeArea = LocalFreeArea.current
     val view = LocalView.current
+    val pairFirst = actions.pairFirst
     val focus = remember { FocusRequester() }
     LaunchedEffect(focusSearchToken) {
-        if (focusSearchToken > 0) runCatching { focus.requestFocus() }
+        if (focusSearchToken == 0) return@LaunchedEffect
+        // The sheet is only placed once it starts moving; give it a couple of frames first.
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { focus.requestFocus() }
     }
 
     Surface(
@@ -137,11 +150,19 @@ fun AppDrawer(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = {
                         results.firstOrNull()?.let {
-                            repo.launch(it, null, "drawer search enter", freeArea, LaunchSource(view, null))
+                            actions.open(it, LaunchSource(view, null), "drawer search enter", null, freeArea)
                             close()
                         }
                     }),
                 )
+                if (pairFirst != null) {
+                    Text(
+                        "Choose an app to open next to ${pairFirst.label}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
                 Box(Modifier.height(8.dp))
             }
 
@@ -161,14 +182,13 @@ fun AppDrawer(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     itemsIndexed(results, key = { _, entry -> entry.key }) { index, entry ->
-                        val isPinned = entry.key in pinned
                         AppTile(
                             entry = entry,
-                            repo = repo,
-                            pinned = isPinned,
-                            onPinToggle = { if (isPinned) home.unpin(entry.key) else home.pin(entry.key) },
-                            from = if (query.isBlank()) "drawer" else "drawer search",
+                            iconSize = (AppRepository.ICON_SIZE_DP * iconScale).dp,
+                            showLabel = labels,
+                            generation = generation,
                             style = TileStyle.OnSurface,
+                            from = if (query.isBlank()) "drawer" else "drawer search",
                             highlighted = query.isNotBlank() && index == 0,
                             onLaunched = close,
                             modifier = Modifier.animateItem(),

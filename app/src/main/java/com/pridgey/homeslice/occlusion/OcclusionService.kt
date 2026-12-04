@@ -26,6 +26,7 @@ class OcclusionService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         OcclusionState._serviceConnected.value = true
         EventLog.log(Tag.A11Y, "service connected")
         schedule("service connected")
@@ -59,6 +60,7 @@ class OcclusionService : AccessibilityService() {
     }
 
     private fun markDisconnected() {
+        if (instance === this) instance = null
         OcclusionState._serviceConnected.value = false
         OcclusionState._windows.value = emptyList()
     }
@@ -133,7 +135,12 @@ class OcclusionService : AccessibilityService() {
             .ifEmpty { "0x${Integer.toHexString(bits)}" }
     }
 
-    private companion object {
-        const val DEBOUNCE_MS = 60L
+    companion object {
+        private const val DEBOUNCE_MS = 60L
+
+        /** The running service, for actions like starting split screen. Null when it's off. */
+        @Volatile
+        var instance: OcclusionService? = null
+            private set
     }
 }

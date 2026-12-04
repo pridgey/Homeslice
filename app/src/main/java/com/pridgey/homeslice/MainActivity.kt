@@ -2,6 +2,8 @@ package com.pridgey.homeslice
 
 import android.app.Activity
 import android.app.role.RoleManager
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -51,6 +53,78 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---- Adding another app's widget: allocate an id, get permission to bind, run its setup ----
+    private data class PendingWidget(val id: Int, val info: AppWidgetProviderInfo, val w: Int, val h: Int)
+    private var pendingWidget: PendingWidget? = null
+
+    private val bindRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val pending = pendingWidget ?: return@registerForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            configureOrPlace(pending)
+        } else {
+            EventLog.log(Tag.LAYOUT, "widget bind declined for ${pending.info.provider.flattenToShortString()}")
+            discardPending()
+        }
+    }
+
+    private fun addWidget(info: AppWidgetProviderInfo, w: Int, h: Int) {
+        val app = application as LauncherApp
+        val id = app.widgetHost.allocateAppWidgetId()
+        val pending = PendingWidget(id, info, w, h)
+        pendingWidget = pending
+        EventLog.log(Tag.LAYOUT, "adding widget ${info.provider.flattenToShortString()} as $id (${w}x$h)")
+        val bound = runCatching {
+            AppWidgetManager.getInstance(this).bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
+        }.getOrDefault(false)
+        if (bound) {
+            configureOrPlace(pending)
+        } else {
+            // First time for this provider: Android asks you to allow Homeslice to add widgets.
+            bindRequest.launch(
+                Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile),
+            )
+        }
+    }
+
+    private fun configureOrPlace(pending: PendingWidget) {
+        val optional = pending.info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0
+        if (pending.info.configure != null && !optional) {
+            val app = application as LauncherApp
+            val started = runCatching {
+                app.widgetHost.startAppWidgetConfigureActivityForResult(this, pending.id, 0, REQUEST_CONFIGURE_WIDGET, null)
+            }
+            if (started.isSuccess) return
+            EventLog.log(Tag.ERR, "widget setup screen failed to open: ${started.exceptionOrNull()}; placing anyway")
+        }
+        placePending()
+    }
+
+    private fun placePending() {
+        val pending = pendingWidget ?: return
+        pendingWidget = null
+        (application as LauncherApp).home.addWidget(pending.id, pending.w, pending.h)
+    }
+
+    private fun discardPending() {
+        val pending = pendingWidget ?: return
+        pendingWidget = null
+        runCatching { (application as LauncherApp).widgetHost.deleteAppWidgetId(pending.id) }
+    }
+
+    @Deprecated("AppWidgetHost's configure flow only reports back through onActivityResult")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CONFIGURE_WIDGET) return
+        if (resultCode == Activity.RESULT_OK) placePending() else {
+            EventLog.log(Tag.LAYOUT, "widget setup cancelled")
+            discardPending()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -84,6 +158,7 @@ class MainActivity : ComponentActivity() {
                     homePresses = homePresses,
                     isDefaultHome = isDefaultHome,
                     onRequestDefaultHome = { requestDefaultHome(fromButton = true) },
+                    onAddWidget = ::addWidget,
                     onExportLog = ::exportLog,
                 )
             }
@@ -145,7 +220,12 @@ class MainActivity : ComponentActivity() {
         logWindowMetrics("multi-window change")
     }
 
-    override fun onStart() { super.onStart(); EventLog.log(Tag.LIFE, "start") }
+    override fun onStart() {
+        super.onStart()
+        EventLog.log(Tag.LIFE, "start")
+        runCatching { (application as LauncherApp).widgetHost.startListening() }
+            .onFailure { EventLog.log(Tag.ERR, "widget host failed to start: $it") }
+    }
     override fun onResume() {
         super.onResume()
         EventLog.log(Tag.LIFE, "resume")
@@ -153,7 +233,11 @@ class MainActivity : ComponentActivity() {
         refreshDefaultHome()
     }
     override fun onPause() { super.onPause(); EventLog.log(Tag.LIFE, "pause") }
-    override fun onStop() { super.onStop(); EventLog.log(Tag.LIFE, "stop") }
+    override fun onStop() {
+        super.onStop()
+        EventLog.log(Tag.LIFE, "stop")
+        runCatching { (application as LauncherApp).widgetHost.stopListening() }
+    }
     override fun onDestroy() { EventLog.log(Tag.LIFE, "destroy (finishing=$isFinishing)"); super.onDestroy() }
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
@@ -214,5 +298,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val KEY_ASKED_HOME = "asked_default_home"
+        const val REQUEST_CONFIGURE_WIDGET = 4021
     }
 }

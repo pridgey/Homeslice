@@ -1,8 +1,6 @@
 package com.pridgey.homeslice.ui
 
-import android.text.format.DateFormat
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -17,7 +15,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -26,146 +26,138 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.apps.AppEntry
 import com.pridgey.homeslice.apps.AppRepository
-import com.pridgey.homeslice.home.HomeStore
+import com.pridgey.homeslice.home.GridSize
+import com.pridgey.homeslice.home.HomeItem
+import com.pridgey.homeslice.home.HomeProfile
 import com.pridgey.homeslice.log.EventLog
-import kotlinx.coroutines.delay
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
-private val CELL_WIDTH = 92.dp
+/** Below this width the narrow layout is used: the cover screen, or half the inner screen. */
+val WIDE_LAYOUT_MIN_WIDTH = 600.dp
 
 /**
- * Calm, glanceable home: the time and date on the wallpaper, pinned apps low where a thumb
- * reaches them, and a search pill at the bottom. Long-press empty space for the home menu.
+ * Home: a banner or edit bar on top, the grid, and the search pill at the bottom.
+ * Long-press empty space for the home menu.
  */
 @Composable
 fun HomeScreen(
-    pinned: List<AppEntry>,
-    repo: AppRepository,
-    home: HomeStore,
+    layouts: Map<HomeProfile, List<HomeItem>>,
+    appsByKey: Map<String, AppEntry>,
+    generation: Int,
     isDefaultHome: Boolean,
     onRequestDefaultHome: () -> Unit,
+    editMode: Boolean,
+    onEnterEdit: () -> Unit,
+    onExitEdit: () -> Unit,
+    onAddWidget: () -> Unit,
     onSearch: () -> Unit,
     onOpenMenu: () -> Unit,
+    onRemove: (HomeItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val settings = LocalActions.current.app.settings
     val haptics = LocalHapticFeedback.current
+    val searchBar by settings.searchBar.state.collectAsStateWithLifecycle()
+    val locked by settings.lockLayout.state.collectAsStateWithLifecycle()
+    val iconScale by settings.iconScale.state.collectAsStateWithLifecycle()
+    val labels by settings.homeLabels.state.collectAsStateWithLifecycle()
+    val wideCols by settings.wideColumns.state.collectAsStateWithLifecycle()
+    val wideRows by settings.wideRows.state.collectAsStateWithLifecycle()
+    val narrowCols by settings.narrowColumns.state.collectAsStateWithLifecycle()
+    val narrowRows by settings.narrowRows.state.collectAsStateWithLifecycle()
+
     BoxWithConstraints(
         modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(editMode) {
                 detectTapGestures(onLongPress = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onOpenMenu()
+                    if (!editMode) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onOpenMenu()
+                    }
                 })
             },
     ) {
-        val compact = maxWidth < 420.dp
+        val profile = if (maxWidth >= WIDE_LAYOUT_MIN_WIDTH) HomeProfile.WIDE else HomeProfile.NARROW
+        val grid = when (profile) {
+            HomeProfile.WIDE -> GridSize(wideCols, wideRows)
+            HomeProfile.NARROW -> GridSize(narrowCols, narrowRows)
+        }
+        val widthDp = maxWidth.value.toInt()
+        LaunchedEffect(profile, grid, widthDp) {
+            EventLog.logIfChanged(
+                "home-grid", EventLog.Tag.LAYOUT,
+                "home: $profile layout, ${grid.columns}x${grid.rows} grid at ${widthDp}dp wide",
+            )
+        }
+        val compact = profile == HomeProfile.NARROW
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (compact) 16.dp else 28.dp, vertical = 20.dp),
+                .padding(horizontal = if (compact) 8.dp else 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (!isDefaultHome) {
-                DefaultHomeBanner(onRequestDefaultHome)
-                Spacer(Modifier.height(16.dp))
-            }
-            ClockBlock(compact, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
-            Spacer(Modifier.weight(1f))
-            if (pinned.isEmpty()) {
-                Text(
-                    "Long-press any app in the drawer to add it here",
-                    style = MaterialTheme.typography.bodyMedium.merge(OnWallpaperText),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-                )
-            } else {
-                PinnedGrid(pinned, repo, home, Modifier.widthIn(max = 760.dp).fillMaxWidth())
-            }
-            Spacer(Modifier.height(16.dp))
-            SearchPill(onSearch, Modifier.widthIn(max = 560.dp).fillMaxWidth())
-        }
-    }
-}
-
-@Composable
-private fun ClockBlock(compact: Boolean, modifier: Modifier) {
-    val context = LocalContext.current
-    val now by rememberMinuteClock()
-    val timeFormat = remember(context) {
-        DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm")
-    }
-    val dateFormat = remember { DateTimeFormatter.ofPattern("EEEE, MMMM d") }
-    Column(modifier) {
-        Text(
-            now.format(timeFormat),
-            style = MaterialTheme.typography.displayLarge.merge(OnWallpaperText).copy(
-                fontSize = if (compact) 56.sp else 76.sp,
-                fontWeight = FontWeight.Light,
-                letterSpacing = (-1.5).sp,
-            ),
-        )
-        Text(
-            now.format(dateFormat),
-            style = MaterialTheme.typography.titleMedium.merge(OnWallpaperText).copy(fontWeight = FontWeight.Medium),
-        )
-    }
-}
-
-/** The current time, updated once a minute on the minute rather than polled. */
-@Composable
-private fun rememberMinuteClock() = produceState(LocalDateTime.now()) {
-    while (true) {
-        value = LocalDateTime.now()
-        delay(60_000L - System.currentTimeMillis() % 60_000L + 50L)
-    }
-}
-
-/**
- * Pinned apps flow left to right into as many columns as fit, so the grid follows the space
- * it's given instead of holding fixed positions.
- */
-@Composable
-private fun PinnedGrid(pinned: List<AppEntry>, repo: AppRepository, home: HomeStore, modifier: Modifier) {
-    BoxWithConstraints(modifier) {
-        val columns = (maxWidth / CELL_WIDTH).toInt().coerceIn(3, 8)
-        val widthDp = maxWidth.value.toInt()
-        LaunchedEffect(columns, widthDp) {
-            delay(400) // log where the grid settles
-            EventLog.logIfChanged("home-grid", EventLog.Tag.LAYOUT, "home grid: $columns columns at ${widthDp}dp wide")
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            pinned.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { entry ->
-                        AppTile(
-                            entry = entry,
-                            repo = repo,
-                            pinned = true,
-                            onPinToggle = { home.unpin(entry.key) },
-                            from = "home",
-                            style = TileStyle.OnWallpaper,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            when {
+                editMode -> {
+                    EditBar(onAddWidget, onExitEdit)
+                    Spacer(Modifier.height(8.dp))
+                }
+                !isDefaultHome -> {
+                    DefaultHomeBanner(onRequestDefaultHome)
+                    Spacer(Modifier.height(8.dp))
                 }
             }
+            HomeGrid(
+                profile = profile,
+                grid = grid,
+                items = layouts[profile].orEmpty(),
+                appsByKey = appsByKey,
+                editMode = editMode,
+                locked = locked,
+                iconSize = (AppRepository.ICON_SIZE_DP * iconScale).dp,
+                showLabels = labels,
+                generation = generation,
+                onEnterEdit = onEnterEdit,
+                onRemove = onRemove,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            if (searchBar && !editMode) {
+                Spacer(Modifier.height(12.dp))
+                SearchPill(onSearch, Modifier.widthIn(max = 560.dp).fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditBar(onAddWidget: () -> Unit, onDone: () -> Unit) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(start = 20.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Drag to move · corner to resize",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            FilledTonalButton(onClick = onAddWidget) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Widget")
+            }
+            Spacer(Modifier.width(6.dp))
+            Button(onClick = onDone) { Text("Done") }
         }
     }
 }
