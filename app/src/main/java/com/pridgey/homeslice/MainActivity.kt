@@ -23,6 +23,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
+import com.pridgey.homeslice.home.WidgetTarget
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
 import com.pridgey.homeslice.ui.LauncherRoot
@@ -54,7 +55,7 @@ class MainActivity : ComponentActivity() {
     }
 
     // ---- Adding another app's widget: allocate an id, get permission to bind, run its setup ----
-    private data class PendingWidget(val id: Int, val info: AppWidgetProviderInfo, val w: Int, val h: Int)
+    private data class PendingWidget(val id: Int, val info: AppWidgetProviderInfo, val w: Int, val h: Int, val target: WidgetTarget)
     private var pendingWidget: PendingWidget? = null
 
     private val bindRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -67,12 +68,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun addWidget(info: AppWidgetProviderInfo, w: Int, h: Int) {
+    private fun addWidget(info: AppWidgetProviderInfo, w: Int, h: Int, target: WidgetTarget) {
         val app = application as LauncherApp
         val id = app.widgetHost.allocateAppWidgetId()
-        val pending = PendingWidget(id, info, w, h)
+        val pending = PendingWidget(id, info, w, h, target)
         pendingWidget = pending
-        EventLog.log(Tag.LAYOUT, "adding widget ${info.provider.flattenToShortString()} as $id (${w}x$h)")
+        EventLog.log(Tag.LAYOUT, "adding widget ${info.provider.flattenToShortString()} as $id (${w}x$h) → $target")
         val bound = runCatching {
             AppWidgetManager.getInstance(this).bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
         }.getOrDefault(false)
@@ -105,7 +106,19 @@ class MainActivity : ComponentActivity() {
     private fun placePending() {
         val pending = pendingWidget ?: return
         pendingWidget = null
-        (application as LauncherApp).home.addWidget(pending.id, pending.w, pending.h)
+        val home = (application as LauncherApp).home
+        when (val target = pending.target) {
+            is WidgetTarget.NewItem -> home.addWidget(pending.id, pending.w, pending.h, target.profiles)
+            is WidgetTarget.Stack -> home.addToStack(target.itemId, home.newWidgetChild(pending.id))
+        }
+    }
+
+    /** Opens a placed widget's own settings screen again. */
+    private fun reconfigureWidget(widgetId: Int) {
+        val started = runCatching {
+            (application as LauncherApp).widgetHost.startAppWidgetConfigureActivityForResult(this, widgetId, 0, REQUEST_RECONFIGURE_WIDGET, null)
+        }
+        EventLog.log(Tag.LAYOUT, "reconfigure widget $widgetId: ${if (started.isSuccess) "opened" else started.exceptionOrNull()}")
     }
 
     private fun discardPending() {
@@ -118,6 +131,10 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_RECONFIGURE_WIDGET) {
+            EventLog.log(Tag.LAYOUT, "widget settings closed (result=$resultCode)")
+            return
+        }
         if (requestCode != REQUEST_CONFIGURE_WIDGET) return
         if (resultCode == Activity.RESULT_OK) placePending() else {
             EventLog.log(Tag.LAYOUT, "widget setup cancelled")
@@ -159,6 +176,7 @@ class MainActivity : ComponentActivity() {
                     isDefaultHome = isDefaultHome,
                     onRequestDefaultHome = { requestDefaultHome(fromButton = true) },
                     onAddWidget = ::addWidget,
+                    onReconfigureWidget = ::reconfigureWidget,
                     onExportLog = ::exportLog,
                 )
             }
@@ -299,5 +317,6 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val KEY_ASKED_HOME = "asked_default_home"
         const val REQUEST_CONFIGURE_WIDGET = 4021
+        const val REQUEST_RECONFIGURE_WIDGET = 4022
     }
 }

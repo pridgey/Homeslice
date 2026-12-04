@@ -36,6 +36,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.apps.AppEntry
+import com.pridgey.homeslice.home.HomeProfile
 import com.pridgey.homeslice.icons.IconPackInfo
 import com.pridgey.homeslice.icons.IconShape
 import com.pridgey.homeslice.settings.LauncherSettings
@@ -91,16 +94,48 @@ fun SettingsScreen(
             SwitchRow("Labels on home", null, s.homeLabels)
             SwitchRow("Labels in app drawer", null, s.drawerLabels)
 
+            Section("Folded and unfolded homes")
+            ChoiceRow(
+                s.homeMode,
+                listOf(
+                    "SEPARATE" to ("Separate homes" to "One layout for the cover screen, another for the inner screen"),
+                    "MIRRORED" to ("Same home everywhere" to "The folded home is used on both screens; your unfolded layout is kept for later"),
+                ),
+            )
+            val mode by s.homeMode.state.collectAsStateWithLifecycle()
+            if (mode == "SEPARATE") {
+                SwitchRow("Add new items to both homes", "Apps and widgets you add appear on both; removing only affects the home you're on", s.syncAdds)
+                Label("When the launcher has half the inner screen")
+                ChoiceRow(
+                    s.sideLayout,
+                    listOf(
+                        "FOLDED" to ("Show the folded home" to "Fits a phone-shaped half best"),
+                        "MINI" to ("Show a mini unfolded home" to "Your unfolded layout, scaled down to fit"),
+                    ),
+                )
+                CopyLayoutButtons()
+            }
+
             Section("Home screen")
             SwitchRow("Search bar", null, s.searchBar)
             SwitchRow("Lock layout", "Stops long-press dragging; edit mode still works", s.lockLayout)
-            Label("Unfolded grid (wide layout)")
+            SwitchRow("Fine placement", "Snap to half cells when moving and resizing", s.subgrid)
+            SwitchRow("Allow overlapping", "Let widgets sit on top of each other; use Bring to front / Send to back", s.allowOverlap)
+            Label("Unfolded grid")
             Stepper("Columns", s.wideColumns, 4..12)
             Stepper("Rows", s.wideRows, 3..8)
-            Label("Cover screen and side-by-side grid (narrow layout)")
+            Label("Folded grid")
             Stepper("Columns", s.narrowColumns, 3..6)
             Stepper("Rows", s.narrowRows, 4..9)
             OutlinedButton(onClick = onEditHome) { Text("Edit home screen") }
+
+            Section("Widgets")
+            Text(
+                "Long-press any widget and choose Customize. With “Match all widgets” on, changes there restyle every widget at once.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = { s.globalWidgetStyle.set("") }) { Text("Reset shared widget look") }
 
             Section("App drawer")
             SwitchRow("Find hidden apps in search", "Hidden apps stay out of the list but still show up when you search", s.hiddenInSearch)
@@ -109,6 +144,46 @@ fun SettingsScreen(
             Section("Advanced")
             OutlinedButton(onClick = onOpenDebug) { Text("Debug and logs") }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/** Radio options for a text setting: value to (title, subtitle). */
+@Composable
+private fun ChoiceRow(pref: LauncherSettings.Pref<String>, options: List<Pair<String, Pair<String, String?>>>) {
+    val value by pref.state.collectAsStateWithLifecycle()
+    options.forEach { (key, text) ->
+        Row(
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { pref.set(key) }.padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = value == key, onClick = { pref.set(key) })
+            Column(Modifier.weight(1f)) {
+                Text(text.first, style = MaterialTheme.typography.bodyLarge)
+                text.second?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }
+    }
+}
+
+/** Copy one home's layout over the other, with a second tap to confirm. */
+@Composable
+private fun CopyLayoutButtons() {
+    val store = LocalActions.current.app.home
+    var confirm by remember { mutableStateOf<HomeProfile?>(null) }
+    Label("Copy a layout")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HomeProfile.entries.forEach { from ->
+            val to = HomeProfile.entries.first { it != from }
+            val asking = confirm == from
+            OutlinedButton(onClick = {
+                if (asking) {
+                    store.copyLayout(from, to)
+                    confirm = null
+                } else {
+                    confirm = from
+                }
+            }) { Text(if (asking) "Replace ${to.label.lowercase()} home?" else "${from.label} → ${to.label.lowercase()}") }
         }
     }
 }

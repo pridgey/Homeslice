@@ -90,7 +90,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.LauncherApp
 import com.pridgey.homeslice.apps.AppEntry
+import android.view.WindowManager
 import com.pridgey.homeslice.home.HomeItem
+import com.pridgey.homeslice.home.HomeProfile
+import com.pridgey.homeslice.home.WidgetTarget
 import com.pridgey.homeslice.home.ItemType
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
@@ -120,7 +123,8 @@ fun LauncherRoot(
     homePresses: SharedFlow<Unit>,
     isDefaultHome: StateFlow<Boolean>,
     onRequestDefaultHome: () -> Unit,
-    onAddWidget: (AppWidgetProviderInfo, Int, Int) -> Unit,
+    onAddWidget: (AppWidgetProviderInfo, Int, Int, WidgetTarget) -> Unit,
+    onReconfigureWidget: (Int) -> Unit,
     onExportLog: () -> Unit,
 ) {
     val defaultHome by isDefaultHome.collectAsStateWithLifecycle()
@@ -149,6 +153,13 @@ fun LauncherRoot(
     var editMode by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var pairFirst by remember { mutableStateOf<AppEntry?>(null) }
+    /** The home being edited when it isn't the one this posture shows; null = the natural one. */
+    var editProfile by remember { mutableStateOf<HomeProfile?>(null) }
+    /** Where the widget picker's choice goes: null = a new item on the home(s). */
+    var pickerStack by remember { mutableStateOf<Long?>(null) }
+    /** The item (and stack page) whose customization panel is open. */
+    var customizing by remember { mutableStateOf<Pair<Long, Long?>?>(null) }
+    val shownProfile = remember { mutableStateOf(HomeProfile.NARROW) }
     val gridState = rememberLazyGridState()
     val drawerShown by remember { derivedStateOf { drawer > 0f } }
 
@@ -230,14 +241,16 @@ fun LauncherRoot(
             settingsOpen = false
             pickerOpen = false
             editMode = false
+            customizing = null
             closeDrawer()
         }
     }
 
-    BackHandler(enabled = drawerShown || debugOpen || menuOpen || settingsOpen || pickerOpen || editMode) {
+    BackHandler(enabled = drawerShown || debugOpen || menuOpen || settingsOpen || pickerOpen || editMode || customizing != null) {
         when {
             debugOpen -> debugOpen = false
             pickerOpen -> pickerOpen = false
+            customizing != null -> customizing = null
             settingsOpen -> settingsOpen = false
             menuOpen -> menuOpen = false
             drawerShown -> closeDrawer()
@@ -306,19 +319,34 @@ fun LauncherRoot(
     val appsByKey = remember(apps) { apps.associateBy { it.key } }
     val density2 = LocalDensity.current
 
-    fun removeItem(item: HomeItem) {
-        app.home.remove(item.id)
-        if (item.type == ItemType.WIDGET && item.widgetId >= 0) {
-            runCatching { app.widgetHost.deleteAppWidgetId(item.widgetId) }
+    // Folded = the phone's whole display is phone-sized (the cover screen), not just our window.
+    val context = LocalContext.current
+    val folded = remember(configuration) {
+        val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        minOf(bounds.width(), bounds.height()) / context.resources.displayMetrics.density < WIDE_LAYOUT_MIN_WIDTH.value
+    }
+    LaunchedEffect(folded) { EventLog.logIfChanged("posture", Tag.FOLD, "posture: ${if (folded) "folded" else "unfolded"}") }
+    LaunchedEffect(editMode) { if (!editMode) editProfile = null }
+
+    fun releaseWidgets(items: List<HomeItem>) {
+        items.filter { it.type == ItemType.WIDGET && it.widgetId >= 0 }.forEach {
+            runCatching { app.widgetHost.deleteAppWidgetId(it.widgetId) }
         }
+    }
+
+    fun removeItem(item: HomeItem) {
+        if (customizing?.first == item.id) customizing = null
+        releaseWidgets(app.home.removeFrom(shownProfile.value, item.id))
     }
 
     /** Works out a widget's starting size in cells from its declared size and today's cells. */
     fun addWidget(info: AppWidgetProviderInfo) {
         pickerOpen = false
-        val areaWidthDp = with(density2) { shownArea.width().toDp() }
-        val areaHeightDp = with(density2) { shownArea.height().toDp() }
-        val wide = areaWidthDp >= WIDE_LAYOUT_MIN_WIDTH
+        val profile = shownProfile.value
+        val wide = profile == HomeProfile.WIDE
+        val s = app.settings
+        val areaWidthDp = (if (wide) s.unfoldedAreaW.value else s.foldedAreaW.value).dp
+        val areaHeightDp = (if (wide) s.unfoldedAreaH.value else s.foldedAreaH.value).dp
         val cols = if (wide) app.settings.wideColumns.value else app.settings.narrowColumns.value
         val rows = if (wide) app.settings.wideRows.value else app.settings.narrowRows.value
         val cellW = (areaWidthDp.value / cols).coerceAtLeast(1f)
@@ -327,7 +355,9 @@ fun LauncherRoot(
         val minH = with(density2) { info.minHeight.toDp().value }
         val w = if (info.targetCellWidth > 0) info.targetCellWidth else kotlin.math.ceil(minW / cellW).toInt()
         val h = if (info.targetCellHeight > 0) info.targetCellHeight else kotlin.math.ceil(minH / cellH).toInt()
-        onAddWidget(info, w.coerceIn(1, cols), h.coerceIn(1, rows))
+        val target = pickerStack?.let { WidgetTarget.Stack(it) } ?: WidgetTarget.NewItem(app.home.addTargets(profile))
+        pickerStack = null
+        onAddWidget(info, w.coerceIn(1, cols), h.coerceIn(1, rows), target)
     }
 
     // Remembered so tiles reading it don't recompose every time the root does.
@@ -345,7 +375,24 @@ fun LauncherRoot(
             closeDrawer()
             if (first != null) app.split.launchPair(first, second, source)
         },
+        currentProfile = { shownProfile.value },
     ) }
+    val gridCallbacks = remember {
+        GridCallbacks(
+            onEnterEdit = { editMode = true },
+            onRemove = { removeItem(it) },
+            onCustomize = { id, child -> customizing = id to child },
+            onAddToStack = { id ->
+                pickerStack = id
+                pickerOpen = true
+            },
+            onRemoveFromStack = { stack, child ->
+                app.home.removeFromStack(stack, child)?.let { releaseWidgets(it.flatten()) }
+            },
+            onReconfigure = onReconfigureWidget,
+            onSearch = { openDrawer(focusSearch = true) },
+        )
+    }
     val freeArea = if (plan.mode == "reflowed") plan.area else null
     val homeDrag = rememberDraggableState { delta ->
         // Upward drags pull the drawer open; once it's moving, follow both ways.
@@ -383,13 +430,19 @@ fun LauncherRoot(
                             generation = generation,
                             isDefaultHome = defaultHome,
                             onRequestDefaultHome = onRequestDefaultHome,
+                            folded = folded,
                             editMode = editMode,
-                            onEnterEdit = { editMode = true },
+                            editProfile = editProfile,
+                            onEditProfile = { editProfile = it },
+                            onShownProfile = { shownProfile.value = it },
                             onExitEdit = { editMode = false },
-                            onAddWidget = { pickerOpen = true },
+                            onAddWidget = {
+                                pickerStack = null
+                                pickerOpen = true
+                            },
                             onSearch = { openDrawer(focusSearch = true) },
                             onOpenMenu = { menuOpen = true },
-                            onRemove = ::removeItem,
+                            callbacks = gridCallbacks,
                             modifier = Modifier
                                 .draggable(
                                     state = homeDrag,
@@ -447,6 +500,7 @@ fun LauncherRoot(
                             onDismiss = { menuOpen = false },
                             onAddWidget = {
                                 menuOpen = false
+                                pickerStack = null
                                 pickerOpen = true
                             },
                             onEditHome = {
@@ -484,13 +538,24 @@ fun LauncherRoot(
 
             if (pickerOpen) {
                 WidgetPicker(
+                    title = if (pickerStack != null) "Stack a widget" else "Add a widget",
                     onPickBuiltin = { builtin ->
                         pickerOpen = false
-                        app.home.addBuiltin(builtin)
+                        val stack = pickerStack
+                        pickerStack = null
+                        if (stack != null) app.home.addToStack(stack, app.home.newBuiltin(builtin))
+                        else app.home.addBuiltin(builtin, app.home.addTargets(shownProfile.value))
                     },
                     onPickWidget = ::addWidget,
-                    onClose = { pickerOpen = false },
+                    onClose = {
+                        pickerOpen = false
+                        pickerStack = null
+                    },
                 )
+            }
+
+            customizing?.let { (id, child) ->
+                WidgetCustomizer(itemId = id, childId = child, onClose = { customizing = null })
             }
 
             if (debugOpen) {

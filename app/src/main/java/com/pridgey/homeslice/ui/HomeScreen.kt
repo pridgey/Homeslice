@@ -1,6 +1,19 @@
 package com.pridgey.homeslice.ui
 
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import com.pridgey.homeslice.home.SUB
+import com.pridgey.homeslice.widgets.WidgetStyle
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -40,12 +53,24 @@ import com.pridgey.homeslice.home.HomeItem
 import com.pridgey.homeslice.home.HomeProfile
 import com.pridgey.homeslice.log.EventLog
 
-/** Below this width the narrow layout is used: the cover screen, or half the inner screen. */
+/** Below this width the folded-style layout is used: the cover screen, or half the inner screen. */
 val WIDE_LAYOUT_MIN_WIDTH = 600.dp
+
+/** Which home goes where, worked out from the phone's posture and the space we have. */
+fun naturalProfile(mirrored: Boolean, folded: Boolean, widthDp: Float, sideLayout: String): HomeProfile = when {
+    mirrored || folded -> HomeProfile.NARROW
+    widthDp >= WIDE_LAYOUT_MIN_WIDTH.value -> HomeProfile.WIDE
+    sideLayout == "MINI" -> HomeProfile.WIDE
+    else -> HomeProfile.NARROW
+}
 
 /**
  * Home: a banner or edit bar on top, the grid, and the search pill at the bottom.
  * Long-press empty space for the home menu.
+ *
+ * Normally shows the home for the current posture. A home shown somewhere it wasn't laid out
+ * for (the unfolded home in half the screen, or the other home while editing it) is drawn at
+ * the size it was last seen at, scaled down to fit, so it looks exactly as it will.
  */
 @Composable
 fun HomeScreen(
@@ -54,13 +79,16 @@ fun HomeScreen(
     generation: Int,
     isDefaultHome: Boolean,
     onRequestDefaultHome: () -> Unit,
+    folded: Boolean,
     editMode: Boolean,
-    onEnterEdit: () -> Unit,
+    editProfile: HomeProfile?,
+    onEditProfile: (HomeProfile?) -> Unit,
+    onShownProfile: (HomeProfile) -> Unit,
     onExitEdit: () -> Unit,
     onAddWidget: () -> Unit,
     onSearch: () -> Unit,
     onOpenMenu: () -> Unit,
-    onRemove: (HomeItem) -> Unit,
+    callbacks: GridCallbacks,
     modifier: Modifier = Modifier,
 ) {
     val settings = LocalActions.current.app.settings
@@ -73,6 +101,17 @@ fun HomeScreen(
     val wideRows by settings.wideRows.state.collectAsStateWithLifecycle()
     val narrowCols by settings.narrowColumns.state.collectAsStateWithLifecycle()
     val narrowRows by settings.narrowRows.state.collectAsStateWithLifecycle()
+    val homeMode by settings.homeMode.state.collectAsStateWithLifecycle()
+    val sideLayout by settings.sideLayout.state.collectAsStateWithLifecycle()
+    val subgrid by settings.subgrid.state.collectAsStateWithLifecycle()
+    val overlap by settings.allowOverlap.state.collectAsStateWithLifecycle()
+    val globalJson by settings.globalWidgetStyle.state.collectAsStateWithLifecycle()
+    val foldedW by settings.foldedAreaW.state.collectAsStateWithLifecycle()
+    val foldedH by settings.foldedAreaH.state.collectAsStateWithLifecycle()
+    val unfoldedW by settings.unfoldedAreaW.state.collectAsStateWithLifecycle()
+    val unfoldedH by settings.unfoldedAreaH.state.collectAsStateWithLifecycle()
+    val globalStyle = remember(globalJson) { WidgetStyle.fromString(globalJson) ?: WidgetStyle.DEFAULT }
+    val mirrored = homeMode == "MIRRORED"
 
     BoxWithConstraints(
         modifier
@@ -86,19 +125,25 @@ fun HomeScreen(
                 })
             },
     ) {
-        val profile = if (maxWidth >= WIDE_LAYOUT_MIN_WIDTH) HomeProfile.WIDE else HomeProfile.NARROW
+        val natural = naturalProfile(mirrored, folded, maxWidth.value, sideLayout)
+        val profile = if (editMode && !mirrored && editProfile != null) editProfile else natural
+        // Whether this home belongs at this size; if not, it's drawn as a scaled preview.
+        val native = mirrored || profile == HomeProfile.NARROW && natural == HomeProfile.NARROW ||
+            profile == HomeProfile.WIDE && !folded && maxWidth >= WIDE_LAYOUT_MIN_WIDTH
         val grid = when (profile) {
-            HomeProfile.WIDE -> GridSize(wideCols, wideRows)
-            HomeProfile.NARROW -> GridSize(narrowCols, narrowRows)
+            HomeProfile.WIDE -> GridSize(wideCols * SUB, wideRows * SUB)
+            HomeProfile.NARROW -> GridSize(narrowCols * SUB, narrowRows * SUB)
         }
         val widthDp = maxWidth.value.toInt()
-        LaunchedEffect(profile, grid, widthDp) {
+        LaunchedEffect(profile) { onShownProfile(profile) }
+        LaunchedEffect(profile, grid, widthDp, native) {
             EventLog.logIfChanged(
                 "home-grid", EventLog.Tag.LAYOUT,
-                "home: $profile layout, ${grid.columns}x${grid.rows} grid at ${widthDp}dp wide",
+                "home: ${profile.label} home${if (native) "" else " (scaled preview)"}, " +
+                    "${grid.columns / SUB}x${grid.rows / SUB} grid at ${widthDp}dp wide, folded=$folded mode=$homeMode",
             )
         }
-        val compact = profile == HomeProfile.NARROW
+        val compact = maxWidth < WIDE_LAYOUT_MIN_WIDTH
         Column(
             Modifier
                 .fillMaxSize()
@@ -107,7 +152,13 @@ fun HomeScreen(
         ) {
             when {
                 editMode -> {
-                    EditBar(onAddWidget, onExitEdit)
+                    EditBar(
+                        profile = profile,
+                        showToggle = !mirrored,
+                        onProfile = { onEditProfile(if (it == natural) null else it) },
+                        onAddWidget = onAddWidget,
+                        onDone = onExitEdit,
+                    )
                     Spacer(Modifier.height(8.dp))
                 }
                 !isDefaultHome -> {
@@ -115,20 +166,63 @@ fun HomeScreen(
                     Spacer(Modifier.height(8.dp))
                 }
             }
-            HomeGrid(
-                profile = profile,
-                grid = grid,
-                items = layouts[profile].orEmpty(),
-                appsByKey = appsByKey,
-                editMode = editMode,
-                locked = locked,
-                iconSize = (AppRepository.ICON_SIZE_DP * iconScale).dp,
-                showLabels = labels,
-                generation = generation,
-                onEnterEdit = onEnterEdit,
-                onRemove = onRemove,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val gridContent: @Composable (Modifier) -> Unit = { m ->
+                    HomeGrid(
+                        profile = profile,
+                        grid = grid,
+                        items = layouts[profile].orEmpty(),
+                        appsByKey = appsByKey,
+                        editMode = editMode,
+                        locked = locked,
+                        subgrid = subgrid,
+                        allowOverlap = overlap,
+                        iconSize = (AppRepository.ICON_SIZE_DP * iconScale).dp,
+                        showLabels = labels,
+                        generation = generation,
+                        globalStyle = globalStyle,
+                        callbacks = callbacks,
+                        modifier = m,
+                    )
+                }
+                if (native) {
+                    // Remember how big each home really is, for previews elsewhere.
+                    val w = maxWidth.value.roundToInt()
+                    val h = maxHeight.value.roundToInt()
+                    LaunchedEffect(profile, w, h) {
+                        if (w < 100 || h < 100) return@LaunchedEffect
+                        when (profile) {
+                            HomeProfile.WIDE -> { settings.unfoldedAreaW.set(w); settings.unfoldedAreaH.set(h) }
+                            HomeProfile.NARROW -> if (!mirrored || folded) { settings.foldedAreaW.set(w); settings.foldedAreaH.set(h) }
+                        }
+                    }
+                    gridContent(Modifier.fillMaxSize())
+                } else {
+                    val frameW = (if (profile == HomeProfile.WIDE) unfoldedW else foldedW).coerceAtLeast(100).dp
+                    val frameH = (if (profile == HomeProfile.WIDE) unfoldedH else foldedH).coerceAtLeast(100).dp
+                    val scale = minOf(maxWidth / frameW, maxHeight / frameH, 1f)
+                    val outline = MaterialTheme.colorScheme.primary
+                    Box(
+                        Modifier
+                            .size(frameW * scale, frameH * scale)
+                            .then(
+                                if (editMode) Modifier.border(1.dp, outline.copy(alpha = 0.6f), MaterialTheme.shapes.large)
+                                else Modifier,
+                            ),
+                    ) {
+                        gridContent(
+                            Modifier
+                                .wrapContentSize(Alignment.TopStart, unbounded = true)
+                                .requiredSize(frameW, frameH)
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    transformOrigin = TransformOrigin(0f, 0f)
+                                },
+                        )
+                    }
+                }
+            }
             if (searchBar && !editMode) {
                 Spacer(Modifier.height(12.dp))
                 SearchPill(onSearch, Modifier.widthIn(max = 560.dp).fillMaxWidth())
@@ -137,23 +231,44 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditBar(onAddWidget: () -> Unit, onDone: () -> Unit) {
+private fun EditBar(
+    profile: HomeProfile,
+    showToggle: Boolean,
+    onProfile: (HomeProfile) -> Unit,
+    onAddWidget: () -> Unit,
+    onDone: () -> Unit,
+) {
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+        modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth(),
     ) {
-        Row(Modifier.padding(start = 20.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Drag to move · corner to resize",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
+        Row(Modifier.padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (showToggle) {
+                SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+                    HomeProfile.entries.forEachIndexed { i, p ->
+                        SegmentedButton(
+                            selected = p == profile,
+                            onClick = { onProfile(p) },
+                            shape = SegmentedButtonDefaults.itemShape(i, HomeProfile.entries.size),
+                            label = { Text(p.label, maxLines = 1) },
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    "Drag to move · corner to resize",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
             FilledTonalButton(onClick = onAddWidget) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text("Widget")
             }
             Spacer(Modifier.width(6.dp))

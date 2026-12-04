@@ -44,6 +44,7 @@ import kotlinx.coroutines.withContext
 /** Built-in widgets first, then every installed app's widgets, grouped by app. */
 @Composable
 fun WidgetPicker(
+    title: String = "Add a widget",
     onPickBuiltin: (Builtin) -> Unit,
     onPickWidget: (AppWidgetProviderInfo) -> Unit,
     onClose: () -> Unit,
@@ -72,7 +73,7 @@ fun WidgetPicker(
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Add a widget", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text("Close") }
             }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
