@@ -2,15 +2,29 @@ package com.pridgey.homeslice
 
 import android.app.Application
 import com.pridgey.homeslice.apps.AppRepository
-import com.pridgey.homeslice.home.HomeStore
+import com.pridgey.homeslice.apps.PairStore
+import com.pridgey.homeslice.apps.SplitLauncher
+import com.pridgey.homeslice.home.HomeLayoutStore
+import com.pridgey.homeslice.widgets.WidgetHost
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.settings.LauncherSettings
 
 class LauncherApp : Application() {
     lateinit var apps: AppRepository
         private set
-    lateinit var home: HomeStore
+    lateinit var home: HomeLayoutStore
         private set
+    lateinit var pairs: PairStore
+        private set
+    lateinit var split: SplitLauncher
+        private set
+    lateinit var widgetHost: WidgetHost
+        private set
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     lateinit var settings: LauncherSettings
         private set
 
@@ -19,8 +33,11 @@ class LauncherApp : Application() {
         EventLog.init(this)
         installCrashLogger()
         settings = LauncherSettings(this)
-        home = HomeStore(this)
-        apps = AppRepository(this).also { it.start() }
+        home = HomeLayoutStore(this, settings)
+        pairs = PairStore(this).also { it.track(appScope, packageName) }
+        apps = AppRepository(this, settings, pairs).also { it.start() }
+        split = SplitLauncher(this, apps)
+        widgetHost = WidgetHost(this)
     }
 
     override fun onTrimMemory(level: Int) {

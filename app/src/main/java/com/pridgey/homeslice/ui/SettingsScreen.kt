@@ -1,0 +1,270 @@
+package com.pridgey.homeslice.ui
+
+import android.graphics.Paint
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pridgey.homeslice.apps.AppEntry
+import com.pridgey.homeslice.icons.IconPackInfo
+import com.pridgey.homeslice.icons.IconShape
+import com.pridgey.homeslice.settings.LauncherSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen(
+    apps: List<AppEntry>,
+    generation: Int,
+    onEditHome: () -> Unit,
+    onOpenDebug: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val app = LocalActions.current.app
+    val s = app.settings
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(12.dp),
+        shape = MaterialTheme.shapes.extraLarge,
+        tonalElevation = 6.dp,
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Homeslice settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onClose) { Text("Close") }
+            }
+
+            Section("Icons")
+            IconPackPicker(s)
+            Label("Shape")
+            ShapePicker(s)
+            SwitchRow("Themed icons", "Monochrome icons tinted to your wallpaper, for apps that provide one", s.themedIcons)
+            SwitchRow("Match legacy icons", "Put older, non-adaptive icons on a shaped background", s.wrapLegacyIcons)
+            IconSizeRow(s)
+            SwitchRow("Labels on home", null, s.homeLabels)
+            SwitchRow("Labels in app drawer", null, s.drawerLabels)
+
+            Section("Home screen")
+            SwitchRow("Search bar", null, s.searchBar)
+            SwitchRow("Lock layout", "Stops long-press dragging; edit mode still works", s.lockLayout)
+            Label("Unfolded grid (wide layout)")
+            Stepper("Columns", s.wideColumns, 4..12)
+            Stepper("Rows", s.wideRows, 3..8)
+            Label("Cover screen and side-by-side grid (narrow layout)")
+            Stepper("Columns", s.narrowColumns, 3..6)
+            Stepper("Rows", s.narrowRows, 4..9)
+            OutlinedButton(onClick = onEditHome) { Text("Edit home screen") }
+
+            Section("App drawer")
+            SwitchRow("Find hidden apps in search", "Hidden apps stay out of the list but still show up when you search", s.hiddenInSearch)
+            HiddenApps(s, apps, generation)
+
+            Section("Advanced")
+            OutlinedButton(onClick = onOpenDebug) { Text("Debug and logs") }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String) {
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider()
+    Spacer(Modifier.height(8.dp))
+    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun Label(text: String) {
+    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String?, pref: LauncherSettings.Pref<Boolean>) {
+    val checked by pref.state.collectAsStateWithLifecycle()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable { pref.set(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = { pref.set(it) })
+    }
+}
+
+@Composable
+private fun Stepper(title: String, pref: LauncherSettings.Pref<Int>, range: IntRange) {
+    val value by pref.state.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { pref.set((value - 1).coerceIn(range)) }, enabled = value > range.first) { Text("−") }
+        Text("$value", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(48.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        OutlinedButton(onClick = { pref.set((value + 1).coerceIn(range)) }, enabled = value < range.last) { Text("+") }
+    }
+}
+
+@Composable
+private fun IconSizeRow(s: LauncherSettings) {
+    val scale by s.iconScale.state.collectAsStateWithLifecycle()
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Icon size", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text("${(scale * 100).roundToInt()}%", style = MaterialTheme.typography.bodyMedium)
+        }
+        Slider(
+            value = scale,
+            onValueChange = { s.iconScale.set((it * 20).roundToInt() / 20f) },
+            valueRange = 0.8f..1.25f,
+            steps = 8,
+        )
+    }
+}
+
+@Composable
+private fun IconPackPicker(s: LauncherSettings) {
+    val app = LocalActions.current.app
+    val selected by s.iconPack.state.collectAsStateWithLifecycle()
+    val packs by produceState(emptyList<IconPackInfo>()) {
+        value = withContext(Dispatchers.IO) { app.apps.iconPacks.installed() }
+    }
+    Label("Icon pack")
+    Column {
+        PackRow("None (shaped adaptive icons)", selected.isEmpty()) { s.iconPack.set("") }
+        packs.forEach { pack -> PackRow(pack.label, selected == pack.packageName) { s.iconPack.set(pack.packageName) } }
+        if (packs.isEmpty()) {
+            Text(
+                "No icon packs installed. Any pack that works with Nova or Lawnchair works here.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PackRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun ShapePicker(s: LauncherSettings) {
+    val selected by s.iconShape.state.collectAsStateWithLifecycle()
+    val fill = MaterialTheme.colorScheme.primary
+    val ring = MaterialTheme.colorScheme.primary
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        IconShape.entries.forEach { shape ->
+            val isSelected = shape.name == selected
+            Column(
+                Modifier
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable { s.iconShape.set(shape.name) }
+                    .then(if (isSelected) Modifier.border(2.dp, ring, MaterialTheme.shapes.medium) else Modifier)
+                    .padding(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+                Canvas(Modifier.size(44.dp)) {
+                    paint.color = fill.copy(alpha = if (isSelected) 1f else 0.55f).toArgb()
+                    val path = shape.path(size.minDimension) ?: IconShape.SQUIRCLE.path(size.minDimension)!!
+                    drawContext.canvas.nativeCanvas.drawPath(path, paint)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(shape.label, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HiddenApps(s: LauncherSettings, apps: List<AppEntry>, generation: Int) {
+    val hidden by s.hiddenApps.state.collectAsStateWithLifecycle()
+    val hiddenApps = remember(hidden, apps) { apps.filter { it.key in hidden } }
+    Label("Hidden apps")
+    if (hiddenApps.isEmpty()) {
+        Text(
+            "None. Long-press an app and choose Hide from app drawer.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    hiddenApps.forEach { entry ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppIcon(entry, 32.dp, generation)
+            Spacer(Modifier.width(12.dp))
+            Text(entry.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Button(onClick = { s.unhide(entry.key) }) { Text("Unhide") }
+        }
+    }
+}

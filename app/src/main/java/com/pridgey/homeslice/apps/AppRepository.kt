@@ -17,7 +17,15 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
+import android.graphics.drawable.BitmapDrawable
+import com.pridgey.homeslice.icons.IconPacks
+import com.pridgey.homeslice.icons.IconRenderer
+import com.pridgey.homeslice.icons.IconShape
+import com.pridgey.homeslice.icons.IconStyle
 import com.pridgey.homeslice.log.EventLog
+import com.pridgey.homeslice.settings.LauncherSettings
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import com.pridgey.homeslice.log.EventLog.Tag
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -46,7 +54,11 @@ data class AppEntry(
  * Every launchable activity across all profiles (personal, work, private space),
  * kept current through LauncherApps callbacks, plus icons, launching and shortcuts.
  */
-class AppRepository(private val context: Context) {
+class AppRepository(
+    private val context: Context,
+    private val settings: LauncherSettings,
+    val pairs: PairStore,
+) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val userManager = context.getSystemService(UserManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -58,7 +70,7 @@ class AppRepository(private val context: Context) {
     @Volatile
     private var infos: Map<String, LauncherActivityInfo> = emptyMap()
 
-    private val iconSizePx = (ICON_SIZE_DP * context.resources.displayMetrics.density).roundToInt()
+    private val iconSizePx = (ICON_SIZE_DP * MAX_ICON_SCALE * context.resources.displayMetrics.density).roundToInt()
     private val iconDensity = context.resources.displayMetrics.densityDpi
     private val icons = object : LruCache<String, ImageBitmap>(ICON_CACHE_KB) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 / 1024
@@ -86,9 +98,26 @@ class AppRepository(private val context: Context) {
             onChange("unavailable", packageNames.toList(), user)
     }
 
+    val iconPacks = IconPacks(context)
+    private val renderer = IconRenderer(context)
+
     fun start() {
         launcherApps.registerCallback(callback, Handler(Looper.getMainLooper()))
-        refresh("start")
+        scope.launch(Dispatchers.IO) {
+            iconPacks.select(settings.iconPack.value)
+            refresh("start")
+        }
+        // Any icon setting change redraws every icon.
+        scope.launch {
+            combine(
+                settings.iconPack.state,
+                settings.iconShape.state,
+                settings.themedIcons.state,
+                settings.wrapLegacyIcons.state,
+            ) { pack, shape, themed, wrap -> "pack=$pack shape=$shape themed=$themed wrap=$wrap" }
+                .drop(1)
+                .collect { restyleIcons(it) }
+        }
     }
 
     fun refresh(reason: String) {
@@ -128,12 +157,7 @@ class AppRepository(private val context: Context) {
         infos = newInfos
         _apps.value = entries
         // Decode every icon off the main thread now, so opening the drawer never shows blanks.
-        prewarm?.cancel()
-        prewarm = scope.launch(Dispatchers.IO) {
-            val started = System.currentTimeMillis()
-            entries.forEach { icon(it) }
-            EventLog.log(Tag.APPS, "icons ready: ${entries.size} in ${System.currentTimeMillis() - started} ms")
-        }
+        prewarmIcons(entries)
         EventLog.log(Tag.APPS, "app list loaded ($reason): ${entries.size} activities across ${profiles.size} profile(s)")
     }
 
@@ -145,14 +169,52 @@ class AppRepository(private val context: Context) {
         icons.get(entry.key)?.let { return it }
         val info = infos[entry.key] ?: return null
         val bitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                // Badged: work-profile apps get the briefcase.
-                info.getBadgedIcon(iconDensity).toBitmap(iconSizePx, iconSizePx).asImageBitmap()
-            }.onFailure { EventLog.log(Tag.ERR, "icon load failed for ${entry.key}: $it") }
+            runCatching { renderIcon(entry, info).asImageBitmap() }
+                .onFailure { EventLog.log(Tag.ERR, "icon load failed for ${entry.key}: $it") }
                 .getOrNull()
         }
         bitmap?.let { icons.put(entry.key, it) }
         return bitmap
+    }
+
+    private fun renderIcon(entry: AppEntry, info: LauncherActivityInfo): android.graphics.Bitmap {
+        val style = IconStyle(
+            shape = IconShape.fromName(settings.iconShape.value),
+            themed = settings.themedIcons.value,
+            wrapLegacy = settings.wrapLegacyIcons.value,
+        )
+        val fromPack = if (settings.iconPack.value.isNotEmpty()) iconPacks.drawableFor(entry.component, iconDensity) else null
+        val styled = if (fromPack != null) {
+            renderer.renderAsIs(fromPack, iconSizePx)
+        } else {
+            renderer.render(info.getIcon(iconDensity), iconSizePx, style)
+        }
+        if (!entry.isWorkProfile) return styled
+        // Work-profile apps keep the briefcase badge on top of whatever style is chosen.
+        return context.packageManager
+            .getUserBadgedIcon(BitmapDrawable(context.resources, styled), entry.user)
+            .toBitmap(iconSizePx, iconSizePx)
+    }
+
+    /** Drop every cached icon and redraw them all in the current style. */
+    private fun restyleIcons(reason: String) {
+        scope.launch(Dispatchers.IO) {
+            iconPacks.select(settings.iconPack.value)
+            icons.evictAll()
+            _iconGeneration.value += 1
+            EventLog.log(Tag.APPS, "restyling icons: $reason")
+            prewarmIcons(_apps.value)
+        }
+    }
+
+    private fun prewarmIcons(entries: List<AppEntry>) {
+        prewarm?.cancel()
+        prewarm = scope.launch(Dispatchers.IO) {
+            val started = System.currentTimeMillis()
+            entries.forEach { icon(it) }
+            _iconGeneration.value += 1
+            EventLog.log(Tag.APPS, "icons ready: ${entries.size} in ${System.currentTimeMillis() - started} ms")
+        }
     }
 
     private fun evictIcons(packages: List<String>) {
@@ -196,7 +258,10 @@ class AppRepository(private val context: Context) {
             runCatching { launcherApps.startMainActivity(entry.component, entry.user, sourceBounds, options) }
         }
         result
-            .onSuccess { LaunchOptions.checkOutcome(entry.packageName, freeArea) }
+            .onSuccess {
+                pairs.recordLaunch(entry.packageName)
+                LaunchOptions.checkOutcome(entry.packageName, freeArea)
+            }
             .onFailure { EventLog.log(Tag.ERR, "launch failed for ${entry.key}: $it") }
     }
 
@@ -246,6 +311,7 @@ class AppRepository(private val context: Context) {
 
     companion object {
         const val ICON_SIZE_DP = 56
+        const val MAX_ICON_SCALE = 1.25f
         /** About 300 icons at 56 dp on this screen. */
         private const val ICON_CACHE_KB = 48 * 1024
         private const val MAX_SHORTCUTS = 4

@@ -2,6 +2,7 @@ package com.pridgey.homeslice.ui
 
 import android.content.pm.ShortcutInfo
 import android.graphics.Rect
+import android.view.View
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -18,11 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -30,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -47,34 +51,73 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pridgey.homeslice.LauncherApp
 import com.pridgey.homeslice.apps.AppEntry
-import com.pridgey.homeslice.apps.AppRepository
 import com.pridgey.homeslice.apps.LaunchSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+/**
+ * What tiles and menus need from the launcher, provided once at the root instead of being
+ * passed through every layer.
+ */
+class LauncherActions(
+    val app: LauncherApp,
+    /** Non-null while the drawer is open to choose the second app of a side-by-side pair. */
+    val pairFirst: AppEntry?,
+    val startPairPick: (AppEntry) -> Unit,
+    val finishPairPick: (AppEntry, LaunchSource) -> Unit,
+)
+
+val LocalActions = compositionLocalOf<LauncherActions> { error("LauncherActions not provided") }
+
 /** Where a tile sits decides how its label is drawn. */
 enum class TileStyle { OnWallpaper, OnSurface }
 
+fun labelStyle(style: TileStyle, base: TextStyle, onSurface: Color): TextStyle = when (style) {
+    TileStyle.OnWallpaper -> base.merge(OnWallpaperText)
+    TileStyle.OnSurface -> base.copy(color = onSurface)
+}
+
+/** Opens an app, or completes a side-by-side pick if one is in progress. */
+fun LauncherActions.open(entry: AppEntry, source: LaunchSource, from: String, iconOnScreen: Rect?, freeArea: Rect?) {
+    val first = pairFirst
+    if (first != null && first.key != entry.key) {
+        finishPairPick(entry, source)
+    } else {
+        app.apps.launch(entry, iconOnScreen, from, freeArea, source)
+    }
+}
+
+/** The icon's bounds in its window and on screen, from its layout coordinates. */
+fun iconBounds(coordinates: LayoutCoordinates?, view: View): Pair<Rect?, Rect?> {
+    val b = coordinates?.takeIf { it.isAttached }?.boundsInWindow() ?: return null to null
+    val inWindow = Rect(b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt())
+    val origin = IntArray(2).also(view::getLocationOnScreen)
+    return inWindow to Rect(inWindow).apply { offset(origin[0], origin[1]) }
+}
+
+/** A tile in the app drawer. Home grid apps use HomeAppItem, which can also be dragged. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppTile(
     entry: AppEntry,
-    repo: AppRepository,
-    pinned: Boolean,
-    onPinToggle: () -> Unit,
-    from: String,
+    iconSize: Dp,
+    showLabel: Boolean,
+    generation: Int,
     style: TileStyle,
+    from: String,
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     onLaunched: () -> Unit = {},
 ) {
+    val actions = LocalActions.current
     var menuOpen by remember { mutableStateOf(false) }
     val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val view = LocalView.current
@@ -84,32 +127,20 @@ fun AppTile(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed || menuOpen) 0.88f else 1f, Motion.press, label = "press")
 
-    fun iconInWindow(): Rect? {
-        val b = coordinates[0]?.takeIf { it.isAttached }?.boundsInWindow() ?: return null
-        return Rect(b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt())
-    }
-
-    fun iconOnScreen(): Rect? {
-        val r = iconInWindow() ?: return null
-        val origin = IntArray(2).also(view::getLocationOnScreen)
-        return Rect(r).apply { offset(origin[0], origin[1]) }
-    }
-
     Box(modifier) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.medium)
-                .then(
-                    if (highlighted) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)) else Modifier,
-                )
+                .then(if (highlighted) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)) else Modifier)
                 .combinedClickable(
                     interactionSource = interaction,
                     indication = null,
                     onClickLabel = "Open ${entry.label}",
                     onLongClickLabel = "Options for ${entry.label}",
                     onClick = {
-                        repo.launch(entry, iconOnScreen(), from, freeArea, LaunchSource(view, iconInWindow()))
+                        val (inWindow, onScreen) = iconBounds(coordinates[0], view)
+                        actions.open(entry, LaunchSource(view, inWindow), from, onScreen, freeArea)
                         onLaunched()
                     },
                     onLongClick = {
@@ -128,35 +159,31 @@ fun AppTile(
                         scaleY = scale
                     },
             ) {
-                AppIcon(entry, repo, AppRepository.ICON_SIZE_DP.dp)
+                AppIcon(entry, iconSize, generation)
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = entry.label,
-                style = when (style) {
-                    TileStyle.OnWallpaper -> MaterialTheme.typography.labelMedium.merge(OnWallpaperText)
-                    TileStyle.OnSurface -> MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
+            if (showLabel) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = entry.label,
+                    style = labelStyle(style, MaterialTheme.typography.labelMedium, MaterialTheme.colorScheme.onSurface),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+            }
         }
-        AppMenu(
-            expanded = menuOpen,
-            onDismiss = { menuOpen = false },
-            entry = entry,
-            repo = repo,
-            pinned = pinned,
-            onPinToggle = onPinToggle,
-        )
+        AppMenu(entry, menuOpen, onDismiss = { menuOpen = false }, source = LaunchSource(view, null))
     }
 }
 
+/**
+ * An app icon from the shared cache. [generation] comes from the parent list, so a whole grid
+ * shares one subscription instead of one per tile.
+ */
 @Composable
-fun AppIcon(entry: AppEntry, repo: AppRepository, size: Dp) {
-    val generation by repo.iconGeneration.collectAsStateWithLifecycle()
+fun AppIcon(entry: AppEntry, size: Dp, generation: Int) {
+    val repo = LocalActions.current.app.apps
     val bitmap: ImageBitmap? by produceState(repo.cachedIcon(entry.key), entry.key, generation) {
         value = repo.cachedIcon(entry.key) ?: repo.icon(entry)
     }
@@ -173,36 +200,90 @@ fun AppIcon(entry: AppEntry, repo: AppRepository, size: Dp) {
     }
 }
 
+/**
+ * Long-press menu: app shortcuts, side-by-side suggestions, home and drawer options.
+ * Built only while open, so it costs nothing per tile otherwise.
+ */
 @Composable
-private fun AppMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    entry: AppEntry,
-    repo: AppRepository,
-    pinned: Boolean,
-    onPinToggle: () -> Unit,
-) {
+fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: LaunchSource) {
+    val actions = LocalActions.current
+    val app = actions.app
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         val shortcuts by produceState(emptyList<ShortcutInfo>(), entry.key) {
-            value = withContext(Dispatchers.IO) { repo.shortcuts(entry) }
+            value = withContext(Dispatchers.IO) { app.apps.shortcuts(entry) }
         }
+        val suggestions by produceState(emptyList<Pair<AppEntry, String>>(), entry.key) {
+            value = withContext(Dispatchers.Default) {
+                val hidden = app.settings.hiddenApps.value
+                val byPackage = app.apps.apps.value
+                    .filter { !it.isWorkProfile && it.key !in hidden }
+                    .associateBy { it.packageName }
+                app.pairs.suggestionsFor(entry.packageName, byPackage.keys)
+                    .mapNotNull { (pkg, why) -> byPackage[pkg]?.let { it to why } }
+            }
+        }
+        val pinned = remember(expanded) { app.home.isPinned(entry.key) }
+        val hidden = remember(expanded) { entry.key in app.settings.hiddenApps.value }
+
         shortcuts.forEach { shortcut ->
             DropdownMenuItem(
                 text = { Text(shortcut.shortLabel?.toString() ?: shortcut.id) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                 onClick = {
                     onDismiss()
-                    repo.startShortcut(shortcut)
+                    app.apps.startShortcut(shortcut)
                 },
             )
         }
         if (shortcuts.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+        if (!entry.isWorkProfile) {
+            Text(
+                "Open side by side",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            suggestions.forEach { (other, why) ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text("With ${other.label}")
+                            Text(why, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    leadingIcon = { AppIcon(other, 24.dp, 0) },
+                    onClick = {
+                        onDismiss()
+                        app.split.launchPair(entry, other, source)
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Choose an app…") },
+                leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                onClick = {
+                    onDismiss()
+                    actions.startPairPick(entry)
+                },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        }
+
         DropdownMenuItem(
             text = { Text(if (pinned) "Remove from home" else "Add to home") },
             leadingIcon = { Icon(if (pinned) Icons.Filled.Close else Icons.Filled.Home, contentDescription = null) },
             onClick = {
                 onDismiss()
-                onPinToggle()
+                if (pinned) app.home.removeApp(entry.key) else app.home.addApp(entry.key)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(if (hidden) "Show in app drawer" else "Hide from app drawer") },
+            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                if (hidden) app.settings.unhide(entry.key) else app.settings.hide(entry.key)
             },
         )
         DropdownMenuItem(
@@ -210,7 +291,7 @@ private fun AppMenu(
             leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
             onClick = {
                 onDismiss()
-                repo.openAppInfo(entry)
+                app.apps.openAppInfo(entry)
             },
         )
         DropdownMenuItem(
@@ -218,7 +299,7 @@ private fun AppMenu(
             leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
             onClick = {
                 onDismiss()
-                repo.uninstall(entry)
+                app.apps.uninstall(entry)
             },
         )
     }

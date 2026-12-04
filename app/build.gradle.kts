@@ -59,7 +59,11 @@ android {
             if (signing != null) signingConfig = signingConfigs.getByName("homeslice")
         }
         release {
-            isMinifyEnabled = false
+            // Release + R8 is what makes Compose smooth; debug builds carry heavy runtime checks.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = if (signing != null) signingConfigs.getByName("homeslice") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {
