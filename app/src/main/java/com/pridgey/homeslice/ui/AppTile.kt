@@ -22,7 +22,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -189,7 +189,7 @@ private fun AppMenu(
         shortcuts.forEach { shortcut ->
             DropdownMenuItem(
                 text = { Text(shortcut.shortLabel?.toString() ?: shortcut.id) },
-                leadingIcon = { Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                 onClick = {
                     onDismiss()
                     repo.startShortcut(shortcut)

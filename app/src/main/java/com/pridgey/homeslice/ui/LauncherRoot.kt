@@ -167,7 +167,7 @@ fun LauncherRoot(
     val sheetScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.Drag && available.y < 0 && drawer.value < 1f) {
+                if (source == NestedScrollSource.UserInput && available.y < 0 && drawer.value < 1f) {
                     dragDrawerBy(available.y)
                     return Offset(0f, available.y)
                 }
@@ -175,7 +175,7 @@ fun LauncherRoot(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.Drag && available.y > 0) {
+                if (source == NestedScrollSource.UserInput && available.y > 0) {
                     dragDrawerBy(available.y)
                     return Offset(0f, available.y)
                 }
