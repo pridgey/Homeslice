@@ -93,7 +93,25 @@ fun GestureSettings(s: LauncherSettings) {
         }
     }
 
-    Toggle("Homeslice gestures", if (serviceOn) null else "Needs the accessibility service", enabled, serviceOn) { s.gestureNav.set(it) }
+    Toggle("Homeslice gestures", if (serviceOn) null else "Needs the accessibility service", enabled, serviceOn) {
+        if (it) s.gestureVerified.set(false) // re-arm the 30-second safety check
+        s.gestureNav.set(it)
+    }
+    if (enabled) {
+        Text(
+            "Safety: the buttons come back if the accessibility service stops, or if no gesture works within " +
+                "30 seconds of first hiding them. To keep HyperOS from stopping the service, allow Autostart " +
+                "and set Battery saver to No restrictions for Homeslice.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(onClick = {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }) { Text("Open Homeslice app info") }
+    }
     if (enabled) {
         Toggle(
             "Hide the button bar",

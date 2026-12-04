@@ -102,6 +102,8 @@ class LauncherSettings(context: Context) {
     val gestureHaptics = bool("gesture_haptics", true)
     val gestureQuickSwitch = bool("gesture_quick_switch", true)
     val gestureBackEdges = string("gesture_back_edges", "BOTH") // BOTH | LEFT | RIGHT | NONE
+    /** Set once a gesture has actually worked; until then hidden buttons come back after 30 s. */
+    val gestureVerified = bool("gesture_verified", false)
 
     // ---- App drawer ----
     val hiddenApps = stringSet("hidden_apps")

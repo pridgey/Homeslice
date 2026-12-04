@@ -51,6 +51,16 @@ object NavBar {
 
     fun buttonsHidden(context: Context) = Settings.Global.getInt(context.contentResolver, KEY, 0) == 1
 
+    /**
+     * Brings the buttons back if they're hidden but nothing is handling gestures: the
+     * accessibility service is off, was switched off by the system, or never came back after an
+     * update. Called by the launcher process, which runs even when the service doesn't.
+     */
+    fun restoreIfStranded(context: Context, serviceRunning: Boolean, why: String) {
+        if (serviceRunning || !buttonsHidden(context) || !canWrite(context)) return
+        setButtonsHidden(context, false, "safety: $why")
+    }
+
     fun setButtonsHidden(context: Context, hidden: Boolean, why: String): Boolean {
         if (!canWrite(context)) return false
         val ok = runCatching { Settings.Global.putInt(context.contentResolver, KEY, if (hidden) 1 else 0) }
@@ -102,6 +112,7 @@ class GestureNav(
     }
 
     fun stop() {
+        handler.removeCallbacks(verifyCheck)
         runCatching { service.contentResolver.unregisterContentObserver(navObserver) }
         scope.cancel()
         removeZones()
@@ -114,7 +125,11 @@ class GestureNav(
         removeZones()
         val on = settings.gestureNav.value
         if (on && settings.hideNavButtons.value && !NavBar.buttonsHidden(service)) {
-            NavBar.setButtonsHidden(service, true, "gestures on")
+            if (NavBar.setButtonsHidden(service, true, "gestures on") && !settings.gestureVerified.value) {
+                // First time: if no gesture works within the grace period, give the buttons back.
+                handler.removeCallbacks(verifyCheck)
+                handler.postDelayed(verifyCheck, VERIFY_MS)
+            }
         } else if ((!on || !settings.hideNavButtons.value) && NavBar.buttonsHidden(service) && NavBar.canWrite(service)) {
             NavBar.setButtonsHidden(service, false, if (!on) "gestures off" else "hide buttons off")
         }
@@ -167,8 +182,23 @@ class GestureNav(
         if (zones.isNotEmpty() || settings.gestureNav.value) handler.post { refresh() }
     }
 
+    private val verifyCheck = Runnable {
+        if (!settings.gestureVerified.value && NavBar.buttonsHidden(service)) {
+            EventLog.log(Tag.NAV, "no gesture worked within ${VERIFY_MS / 1000}s of hiding the buttons; showing them again")
+            settings.hideNavButtons.set(false)
+            NavBar.setButtonsHidden(service, false, "safety: gestures not confirmed")
+        }
+    }
+
     private fun action(name: String, global: Int) {
         val ok = service.performGlobalAction(global)
+        if (ok && (global == AccessibilityService.GLOBAL_ACTION_HOME || global == AccessibilityService.GLOBAL_ACTION_BACK) &&
+            !settings.gestureVerified.value
+        ) {
+            settings.gestureVerified.set(true)
+            handler.removeCallbacks(verifyCheck)
+            EventLog.log(Tag.NAV, "gestures confirmed working")
+        }
         EventLog.log(Tag.NAV, "gesture: $name${if (ok) "" else " (refused)"}")
     }
 
@@ -343,6 +373,7 @@ class GestureNav(
 
     private companion object {
         const val HOLD_MS = 220L
+        const val VERIFY_MS = 30_000L
         const val NAV_KEY = NavBar.KEY
     }
 }
