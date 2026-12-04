@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.pridgey.homeslice.LauncherApp
 import com.pridgey.homeslice.apps.AppEntry
 import com.pridgey.homeslice.apps.LaunchSource
+import com.pridgey.homeslice.home.HomeProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -73,6 +74,8 @@ class LauncherActions(
     val pairFirst: AppEntry?,
     val startPairPick: (AppEntry) -> Unit,
     val finishPairPick: (AppEntry, LaunchSource) -> Unit,
+    /** The home on screen now (or being edited), for adding and removing apps. */
+    val currentProfile: () -> HomeProfile,
 )
 
 val LocalActions = compositionLocalOf<LauncherActions> { error("LauncherActions not provided") }
@@ -222,7 +225,8 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
                     .mapNotNull { (pkg, why) -> byPackage[pkg]?.let { it to why } }
             }
         }
-        val pinned = remember(expanded) { app.home.isPinned(entry.key) }
+        val profile = remember(expanded) { actions.currentProfile() }
+        val pinned = remember(expanded) { app.home.isPinned(entry.key, profile) }
         val hidden = remember(expanded) { entry.key in app.settings.hiddenApps.value }
 
         shortcuts.forEach { shortcut ->
@@ -275,7 +279,7 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
             leadingIcon = { Icon(if (pinned) Icons.Filled.Close else Icons.Filled.Home, contentDescription = null) },
             onClick = {
                 onDismiss()
-                if (pinned) app.home.removeApp(entry.key) else app.home.addApp(entry.key)
+                if (pinned) app.home.removeApp(entry.key, profile) else app.home.addApp(entry.key, app.home.addTargets(profile))
             },
         )
         DropdownMenuItem(

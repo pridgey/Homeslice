@@ -4,94 +4,182 @@ import android.content.Context
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
 import com.pridgey.homeslice.settings.LauncherSettings
+import com.pridgey.homeslice.widgets.WidgetStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /**
- * Two home layouts, because a foldable has two very different shapes of space:
- * WIDE for the unfolded inner screen, NARROW for the cover screen and for the half-width
- * launcher next to a side app. Each has its own grid and positions; adding or removing an
- * item does it in both.
+ * Two homes, one per screen shape: WIDE for the unfolded inner screen and NARROW for the
+ * folded cover screen (also used next to a side app). Both are always saved, so switching
+ * between separate and mirrored homes never loses either layout.
  */
-enum class HomeProfile { WIDE, NARROW }
+enum class HomeProfile(val label: String) { WIDE("Unfolded"), NARROW("Folded") }
 
-enum class ItemType { APP, WIDGET, BUILTIN }
+enum class ItemType { APP, WIDGET, BUILTIN, STACK }
 
-/** Built-in widgets that Homeslice draws itself. */
-enum class Builtin(val label: String, val defaultW: Int, val defaultH: Int) {
-    CLOCK("Clock", 4, 2),
-    BATTERY("Battery", 2, 2),
+/** Widgets Homeslice draws itself. Default sizes are in whole cells. */
+enum class Builtin(val label: String, val description: String, val defaultW: Int, val defaultH: Int) {
+    CLOCK("Clock", "Digital, stacked, analog or minimal, with the date", 4, 2),
+    WEATHER("Weather", "Current conditions and a short forecast, from Open-Meteo", 3, 2),
+    AGENDA("Agenda", "Your next calendar events", 3, 2),
+    PHOTO("Photo", "A picture you choose", 2, 2),
+    NOTE("Note", "A short note you can edit in place", 2, 2),
+    BATTERY("Battery", "Charge level as a ring, bar or text", 2, 2),
+    SEARCH("Search bar", "Opens app search; place it anywhere", 4, 1),
 }
 
+/** Every position and size is in half cells, so items can sit between grid lines. */
+const val SUB = 2
+
 data class HomeItem(
-    /** Shared by the same item in both layouts. */
+    /** Shared by the same item in both homes. */
     val id: Long,
     val type: ItemType,
-    val x: Int,
-    val y: Int,
-    val w: Int = 1,
-    val h: Int = 1,
+    val x: Int = 0,
+    val y: Int = 0,
+    val w: Int = SUB,
+    val h: Int = SUB,
     val appKey: String? = null,
     val widgetId: Int = -1,
     val builtin: Builtin? = null,
+    /** Null means "use the global widget style". */
+    val style: WidgetStyle? = null,
+    /** Per-widget settings for built-ins and stacks (clock style, photo, note text, rotation...). */
+    val options: Map<String, String> = emptyMap(),
+    /** For STACK: the widgets inside it, in page order. */
+    val children: List<HomeItem> = emptyList(),
 ) {
     fun overlaps(x2: Int, y2: Int, w2: Int, h2: Int) = x < x2 + w2 && x2 < x + w && y < y2 + h2 && y2 < y + h
+
+    /** This item and everything inside it. */
+    fun flatten(): List<HomeItem> = listOf(this) + children.flatMap { it.flatten() }
 }
 
+/** Grid size in half cells. */
 data class GridSize(val columns: Int, val rows: Int)
+
+/** Where a newly bound widget goes. */
+sealed interface WidgetTarget {
+    data class NewItem(val profiles: Set<HomeProfile>) : WidgetTarget
+    data class Stack(val itemId: Long) : WidgetTarget
+}
 
 class HomeLayoutStore(context: Context, private val settings: LauncherSettings) {
     private val prefs = context.getSharedPreferences("home_layout", Context.MODE_PRIVATE)
     private var nextId = prefs.getLong(KEY_NEXT_ID, 1L)
 
-    private val _layouts = MutableStateFlow(read() ?: migrate(context))
+    private val _layouts = MutableStateFlow(read() ?: migrateFromPinned(context))
     val layouts: StateFlow<Map<HomeProfile, List<HomeItem>>> = _layouts
 
     fun grid(profile: HomeProfile): GridSize = when (profile) {
-        HomeProfile.WIDE -> GridSize(settings.wideColumns.value, settings.wideRows.value)
-        HomeProfile.NARROW -> GridSize(settings.narrowColumns.value, settings.narrowRows.value)
+        HomeProfile.WIDE -> GridSize(settings.wideColumns.value * SUB, settings.wideRows.value * SUB)
+        HomeProfile.NARROW -> GridSize(settings.narrowColumns.value * SUB, settings.narrowRows.value * SUB)
     }
 
-    fun isPinned(appKey: String) = _layouts.value.values.any { list -> list.any { it.appKey == appKey } }
+    val mirrored: Boolean get() = settings.homeMode.value == "MIRRORED"
 
-    fun addApp(appKey: String) {
-        if (isPinned(appKey)) return
-        add("app $appKey") { HomeItem(it, ItemType.APP, 0, 0, appKey = appKey) }
+    /** Which homes something new should go to, given the home on screen now. */
+    fun addTargets(current: HomeProfile): Set<HomeProfile> = when {
+        mirrored -> setOf(HomeProfile.NARROW)
+        settings.syncAdds.value -> HomeProfile.entries.toSet()
+        else -> setOf(current)
     }
 
-    fun addWidget(widgetId: Int, w: Int, h: Int) =
-        add("widget $widgetId ${w}x$h") { HomeItem(it, ItemType.WIDGET, 0, 0, w, h, widgetId = widgetId) }
+    fun isPinned(appKey: String, profile: HomeProfile) = _layouts.value[profile].orEmpty().any { it.appKey == appKey }
 
-    fun addBuiltin(builtin: Builtin) =
-        add("builtin $builtin") { HomeItem(it, ItemType.BUILTIN, 0, 0, builtin.defaultW, builtin.defaultH, builtin = builtin) }
+    fun find(id: Long): HomeItem? = _layouts.value.values.flatten().flatMap { it.flatten() }.firstOrNull { it.id == id }
 
-    /** Removes an item from both layouts and returns it, so a widget's id can be released. */
-    fun remove(id: Long): HomeItem? {
-        val found = _layouts.value.values.flatten().firstOrNull { it.id == id }
-        update { _, items -> items.filterNot { it.id == id } }
-        EventLog.log(Tag.LAYOUT, "home: removed item $id ($found)")
-        return found
+    // ---- Adding ----
+
+    fun addApp(appKey: String, profiles: Set<HomeProfile>) {
+        val targets = profiles.filterNot { isPinned(appKey, it) }.toSet()
+        if (targets.isEmpty()) return
+        add("app $appKey", targets, HomeItem(newId(), ItemType.APP, appKey = appKey))
     }
 
-    fun removeApp(appKey: String) {
-        val ids = _layouts.value.values.flatten().filter { it.appKey == appKey }.map { it.id }.toSet()
-        update { _, items -> items.filterNot { it.id in ids } }
-        EventLog.log(Tag.LAYOUT, "home: removed app $appKey")
+    fun addWidget(widgetId: Int, wCells: Int, hCells: Int, profiles: Set<HomeProfile>) =
+        add("widget $widgetId", profiles, HomeItem(newId(), ItemType.WIDGET, w = wCells * SUB, h = hCells * SUB, widgetId = widgetId))
+
+    fun addBuiltin(builtin: Builtin, profiles: Set<HomeProfile>) =
+        add("builtin $builtin", profiles, newBuiltin(builtin).copy(w = builtin.defaultW * SUB, h = builtin.defaultH * SUB))
+
+    fun newBuiltin(builtin: Builtin) = HomeItem(newId(), ItemType.BUILTIN, builtin = builtin)
+    fun newWidgetChild(widgetId: Int) = HomeItem(newId(), ItemType.WIDGET, widgetId = widgetId)
+
+    /**
+     * Adds [child] to a stack. If [itemId] is a single widget, it becomes a stack of two in the
+     * same spot, in both homes.
+     */
+    fun addToStack(itemId: Long, child: HomeItem) {
+        val firstChildId = newId()
+        transform("stack $itemId += ${child.id}") { item ->
+            if (item.id != itemId) return@transform item
+            when (item.type) {
+                ItemType.STACK -> item.copy(children = item.children + child)
+                ItemType.WIDGET, ItemType.BUILTIN -> HomeItem(
+                    id = item.id, type = ItemType.STACK, x = item.x, y = item.y, w = item.w, h = item.h,
+                    style = item.style,
+                    children = listOf(item.copy(id = firstChildId, x = 0, y = 0, style = null), child),
+                )
+                ItemType.APP -> item
+            }
+        }
     }
 
-    /** Can [id] sit at x,y with size w,h in [profile]? */
+    /** Removes one page from a stack; a stack left with one page turns back into that widget. */
+    fun removeFromStack(stackId: Long, childId: Long): HomeItem? {
+        val removed = find(childId)
+        transform("stack $stackId -= $childId") { item ->
+            if (item.id != stackId || item.type != ItemType.STACK) return@transform item
+            val rest = item.children.filterNot { it.id == childId }
+            if (rest.size == 1) {
+                rest[0].copy(id = item.id, x = item.x, y = item.y, w = item.w, h = item.h, style = item.style ?: rest[0].style)
+            } else {
+                item.copy(children = rest)
+            }
+        }
+        return removed
+    }
+
+    // ---- Removing ----
+
+    /**
+     * Removes [id] from one home. Returns everything that's now gone from both homes, so the
+     * caller can release widget ids.
+     */
+    fun removeFrom(profile: HomeProfile, id: Long): List<HomeItem> {
+        val item = _layouts.value[profile].orEmpty().firstOrNull { it.id == id } ?: return emptyList()
+        replace(profile) { list -> list.filterNot { it.id == id } }
+        val stillThere = _layouts.value.values.flatten().any { it.id == id }
+        EventLog.log(Tag.LAYOUT, "home[$profile]: removed $id${if (stillThere) " (still on the other home)" else ""}")
+        return if (stillThere) emptyList() else item.flatten()
+    }
+
+    fun removeApp(appKey: String, profile: HomeProfile) {
+        val ids = _layouts.value[profile].orEmpty().filter { it.appKey == appKey }.map { it.id }.toSet()
+        replace(profile) { list -> list.filterNot { it.id in ids } }
+        EventLog.log(Tag.LAYOUT, "home[$profile]: removed app $appKey")
+    }
+
+    // ---- Editing ----
+
+    fun updateStyle(id: Long, style: WidgetStyle?) = transform("style $id") { if (it.id == id) it.copy(style = style) else it }
+
+    fun updateOptions(id: Long, change: (Map<String, String>) -> Map<String, String>) =
+        transform("options $id") { if (it.id == id) it.copy(options = change(it.options)) else it }
+
+    /** Can [id] sit at x,y with size w,h in [profile]? Honours the overlap setting. */
     fun fits(profile: HomeProfile, id: Long, x: Int, y: Int, w: Int, h: Int): Boolean {
         val grid = grid(profile)
         if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > grid.columns || y + h > grid.rows) return false
+        if (settings.allowOverlap.value) return true
         return _layouts.value[profile].orEmpty().none { it.id != id && it.overlaps(x, y, w, h) }
     }
 
-    /**
-     * Moves an item. If a single item of the same size sits exactly where it's going, the two
-     * swap places, like dropping an icon onto another icon's spot.
-     */
+    /** Moves an item; dropping exactly onto a same-size item swaps the two. */
     fun move(profile: HomeProfile, id: Long, x: Int, y: Int): Boolean {
         val items = _layouts.value[profile].orEmpty()
         val item = items.firstOrNull { it.id == id } ?: return false
@@ -101,8 +189,7 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
             EventLog.log(Tag.LAYOUT, "home[$profile]: moved $id to $x,$y")
             return true
         }
-        val blockers = items.filter { it.id != id && it.overlaps(x, y, item.w, item.h) }
-        val other = blockers.singleOrNull()
+        val other = items.filter { it.id != id && it.overlaps(x, y, item.w, item.h) }.singleOrNull()
         if (other != null && other.x == x && other.y == y && other.w == item.w && other.h == item.h) {
             replace(profile) { list ->
                 list.map {
@@ -123,94 +210,162 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
         val item = _layouts.value[profile].orEmpty().firstOrNull { it.id == id } ?: return false
         if (!fits(profile, id, item.x, item.y, w, h)) return false
         replace(profile) { list -> list.map { if (it.id == id) it.copy(w = w, h = h) else it } }
-        EventLog.log(Tag.LAYOUT, "home[$profile]: resized $id to ${w}x$h")
+        EventLog.log(Tag.LAYOUT, "home[$profile]: resized $id to ${w}x$h half-cells")
         return true
     }
 
+    /** Draw order is list order; the last item is on top. */
+    fun bringToFront(profile: HomeProfile, id: Long) = replace(profile) { list ->
+        list.filterNot { it.id == id } + list.filter { it.id == id }
+    }
+
+    fun sendToBack(profile: HomeProfile, id: Long) = replace(profile) { list ->
+        list.filter { it.id == id } + list.filterNot { it.id == id }
+    }
+
     /**
-     * After a grid size change: shrink anything too big, re-place anything that no longer fits.
-     * Items that can't be placed at all stay in the other layout only.
+     * Replaces [to] with a copy of [from], scaled to [to]'s grid. Items keep their ids, so a
+     * widget copied this way is the same widget on both screens.
+     */
+    fun copyLayout(from: HomeProfile, to: HomeProfile) {
+        val src = grid(from)
+        val dst = grid(to)
+        val sx = dst.columns.toFloat() / src.columns
+        val sy = dst.rows.toFloat() / src.rows
+        val scaled = _layouts.value[from].orEmpty().map {
+            it.copy(
+                x = (it.x * sx).roundToInt(),
+                y = (it.y * sy).roundToInt(),
+                w = if (it.type == ItemType.APP) SUB else (it.w * sx).roundToInt().coerceAtLeast(SUB),
+                h = if (it.type == ItemType.APP) SUB else (it.h * sy).roundToInt().coerceAtLeast(SUB),
+            )
+        }
+        replace(to) { scaled }
+        normalize(to)
+        EventLog.log(Tag.LAYOUT, "home: copied ${from.label} layout to ${to.label} (${scaled.size} items)")
+    }
+
+    /**
+     * After a grid size change: shrink anything too big and re-place anything that no longer
+     * fits. Items with no room left stay on the other home only.
      */
     fun normalize(profile: HomeProfile) {
         val grid = grid(profile)
         val items = _layouts.value[profile].orEmpty()
+        val overlap = settings.allowOverlap.value
         val kept = ArrayList<HomeItem>()
         var changed = false
-        for (item in items.sortedWith(compareBy({ it.y }, { it.x }))) {
-            var candidate = item.copy(w = item.w.coerceAtMost(grid.columns), h = item.h.coerceAtMost(grid.rows))
-            val inBounds = candidate.x + candidate.w <= grid.columns && candidate.y + candidate.h <= grid.rows
-            val free = inBounds && kept.none { it.overlaps(candidate.x, candidate.y, candidate.w, candidate.h) }
+        for (item in items) {
+            var c = item.copy(w = item.w.coerceAtMost(grid.columns), h = item.h.coerceAtMost(grid.rows))
+            val inBounds = c.x + c.w <= grid.columns && c.y + c.h <= grid.rows
+            val free = inBounds && (overlap || kept.none { it.overlaps(c.x, c.y, c.w, c.h) })
             if (!free) {
-                val spot = firstFree(kept, grid, candidate.w, candidate.h)
+                val spot = firstFree(kept, grid, c.w, c.h)
                 if (spot == null) {
                     changed = true
-                    EventLog.log(Tag.LAYOUT, "home[$profile]: no room for ${item.id} after grid change; dropped from this layout")
+                    EventLog.log(Tag.LAYOUT, "home[$profile]: no room for ${item.id} after grid change; dropped from this home")
                     continue
                 }
-                candidate = candidate.copy(x = spot.first, y = spot.second)
+                c = c.copy(x = spot.first, y = spot.second)
             }
-            if (candidate != item) changed = true
-            kept += candidate
+            if (c != item) changed = true
+            kept += c
         }
         if (changed) replace(profile) { kept }
     }
 
-    private fun add(what: String, make: (Long) -> HomeItem) {
+    // ---- Internals ----
+
+    private fun newId(): Long {
         val id = nextId++
         prefs.edit().putLong(KEY_NEXT_ID, nextId).apply()
-        update { profile, items ->
+        return id
+    }
+
+    private fun add(what: String, profiles: Set<HomeProfile>, proto: HomeItem) {
+        val next = _layouts.value.toMutableMap()
+        for (profile in profiles) {
             val grid = grid(profile)
-            val proto = make(id)
+            val items = next[profile].orEmpty()
             val w = proto.w.coerceAtMost(grid.columns)
             val h = proto.h.coerceAtMost(grid.rows)
             val spot = firstFree(items, grid, w, h)
             if (spot == null) {
                 EventLog.log(Tag.LAYOUT, "home[$profile]: no room for $what")
-                items
-            } else {
-                items + proto.copy(x = spot.first, y = spot.second, w = w, h = h)
+                continue
             }
+            next[profile] = items + proto.copy(x = spot.first, y = spot.second, w = w, h = h)
         }
-        EventLog.log(Tag.LAYOUT, "home: added $what as $id")
+        commit(next)
+        EventLog.log(Tag.LAYOUT, "home: added $what as ${proto.id} to ${profiles.joinToString { it.label }}")
     }
 
+    /** First free spot, scanning whole cells top to bottom, left to right. */
     private fun firstFree(items: List<HomeItem>, grid: GridSize, w: Int, h: Int): Pair<Int, Int>? {
-        for (y in 0..grid.rows - h) for (x in 0..grid.columns - w) {
+        if (w > grid.columns || h > grid.rows) return null
+        for (y in 0..grid.rows - h step SUB) for (x in 0..grid.columns - w step SUB) {
             if (items.none { it.overlaps(x, y, w, h) }) return x to y
         }
         return null
     }
 
-    private fun update(change: (HomeProfile, List<HomeItem>) -> List<HomeItem>) {
-        val next = HomeProfile.entries.associateWith { change(it, _layouts.value[it].orEmpty()) }
-        _layouts.value = next
-        write(next)
+    /** Applies [change] to every item at every level, in both homes. */
+    private fun transform(what: String, change: (HomeItem) -> HomeItem) {
+        fun deep(item: HomeItem): HomeItem {
+            val changed = change(item)
+            return if (changed.children.isEmpty()) changed else changed.copy(children = changed.children.map(::deep))
+        }
+        commit(_layouts.value.mapValues { (_, items) -> items.map(::deep) })
+        EventLog.log(Tag.LAYOUT, "home: $what")
     }
 
     private fun replace(profile: HomeProfile, change: (List<HomeItem>) -> List<HomeItem>) {
         val next = _layouts.value.toMutableMap()
         next[profile] = change(next[profile].orEmpty())
+        commit(next)
+    }
+
+    private fun commit(next: Map<HomeProfile, List<HomeItem>>) {
         _layouts.value = next
         write(next)
     }
 
     // ---- Persistence (JSON in SharedPreferences) ----
 
+    private fun itemToJson(item: HomeItem): JSONObject = JSONObject().apply {
+        put("id", item.id)
+        put("type", item.type.name)
+        put("x", item.x); put("y", item.y); put("w", item.w); put("h", item.h)
+        item.appKey?.let { put("app", it) }
+        if (item.widgetId >= 0) put("widget", item.widgetId)
+        item.builtin?.let { put("builtin", it.name) }
+        item.style?.let { put("style", it.toJson()) }
+        if (item.options.isNotEmpty()) put("options", JSONObject(item.options as Map<*, *>))
+        if (item.children.isNotEmpty()) put("children", JSONArray().apply { item.children.forEach { put(itemToJson(it)) } })
+    }
+
+    private fun itemFromJson(o: JSONObject, scale: Int): HomeItem? = runCatching {
+        val options = o.optJSONObject("options")?.let { opts -> opts.keys().asSequence().associateWith { opts.getString(it) } }.orEmpty()
+        val children = o.optJSONArray("children")?.let { arr ->
+            (0 until arr.length()).mapNotNull { itemFromJson(arr.getJSONObject(it), 1) }
+        }.orEmpty()
+        HomeItem(
+            id = o.getLong("id"),
+            type = ItemType.valueOf(o.getString("type")),
+            x = o.getInt("x") * scale, y = o.getInt("y") * scale, w = o.getInt("w") * scale, h = o.getInt("h") * scale,
+            appKey = o.optString("app").ifEmpty { null },
+            widgetId = o.optInt("widget", -1),
+            builtin = o.optString("builtin").ifEmpty { null }?.let { Builtin.valueOf(it) },
+            style = WidgetStyle.fromJson(o.optJSONObject("style")),
+            options = options,
+            children = children,
+        )
+    }.getOrNull()
+
     private fun write(layouts: Map<HomeProfile, List<HomeItem>>) {
-        val root = JSONObject()
+        val root = JSONObject().put("version", VERSION)
         layouts.forEach { (profile, items) ->
-            root.put(profile.name, JSONArray().apply {
-                items.forEach { item ->
-                    put(JSONObject().apply {
-                        put("id", item.id)
-                        put("type", item.type.name)
-                        put("x", item.x); put("y", item.y); put("w", item.w); put("h", item.h)
-                        item.appKey?.let { put("app", it) }
-                        if (item.widgetId >= 0) put("widget", item.widgetId)
-                        item.builtin?.let { put("builtin", it.name) }
-                    })
-                }
-            })
+            root.put(profile.name, JSONArray().apply { items.forEach { put(itemToJson(it)) } })
         }
         prefs.edit().putString(KEY_LAYOUTS, root.toString()).apply()
     }
@@ -219,51 +374,44 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
         val json = prefs.getString(KEY_LAYOUTS, null) ?: return null
         return runCatching {
             val root = JSONObject(json)
-            HomeProfile.entries.associateWith { profile ->
+            // Version 1 stored whole cells; version 2 stores half cells.
+            val scale = if (root.optInt("version", 1) < 2) SUB else 1
+            val layouts = HomeProfile.entries.associateWith { profile ->
                 val array = root.optJSONArray(profile.name) ?: JSONArray()
-                (0 until array.length()).mapNotNull { i ->
-                    val o = array.getJSONObject(i)
-                    runCatching {
-                        HomeItem(
-                            id = o.getLong("id"),
-                            type = ItemType.valueOf(o.getString("type")),
-                            x = o.getInt("x"), y = o.getInt("y"), w = o.getInt("w"), h = o.getInt("h"),
-                            appKey = o.optString("app").ifEmpty { null },
-                            widgetId = o.optInt("widget", -1),
-                            builtin = o.optString("builtin").ifEmpty { null }?.let { Builtin.valueOf(it) },
-                        )
-                    }.getOrNull()
-                }
+                (0 until array.length()).mapNotNull { itemFromJson(array.getJSONObject(it), scale) }
             }
+            if (scale != 1) {
+                write(layouts)
+                EventLog.log(Tag.LAYOUT, "home: upgraded layouts to half-cell positions")
+            }
+            layouts
         }.onFailure { EventLog.log(Tag.ERR, "home layout unreadable, starting fresh: $it") }.getOrNull()
     }
 
-    /** First run of the grid home: a clock up top and the apps pinned in v0.1. */
-    private fun migrate(context: Context): Map<HomeProfile, List<HomeItem>> {
+    /** Very first run: a clock up top and any apps pinned in v0.1. */
+    private fun migrateFromPinned(context: Context): Map<HomeProfile, List<HomeItem>> {
         val oldKeys = context.getSharedPreferences("home", Context.MODE_PRIVATE)
             .getString("pinned_keys", null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
         val start = HomeProfile.entries.associateWith { emptyList<HomeItem>() }.toMutableMap()
-        fun place(make: (Long) -> HomeItem) {
-            val id = nextId++
+        fun place(proto: HomeItem) {
             for (profile in HomeProfile.entries) {
                 val grid = grid(profile)
-                val proto = make(id)
                 val w = proto.w.coerceAtMost(grid.columns)
                 val h = proto.h.coerceAtMost(grid.rows)
                 val spot = firstFree(start.getValue(profile), grid, w, h) ?: continue
                 start[profile] = start.getValue(profile) + proto.copy(x = spot.first, y = spot.second, w = w, h = h)
             }
         }
-        place { HomeItem(it, ItemType.BUILTIN, 0, 0, Builtin.CLOCK.defaultW, Builtin.CLOCK.defaultH, builtin = Builtin.CLOCK) }
-        oldKeys.forEach { key -> place { HomeItem(it, ItemType.APP, 0, 0, appKey = key) } }
-        prefs.edit().putLong(KEY_NEXT_ID, nextId).apply()
+        place(HomeItem(newId(), ItemType.BUILTIN, w = Builtin.CLOCK.defaultW * SUB, h = Builtin.CLOCK.defaultH * SUB, builtin = Builtin.CLOCK))
+        oldKeys.forEach { key -> place(HomeItem(newId(), ItemType.APP, appKey = key)) }
         write(start)
-        EventLog.log(Tag.LAYOUT, "home: created grid layouts (clock + ${oldKeys.size} pinned apps from v0.1)")
+        EventLog.log(Tag.LAYOUT, "home: created layouts (clock + ${oldKeys.size} pinned apps)")
         return start
     }
 
     private companion object {
         const val KEY_LAYOUTS = "layouts"
         const val KEY_NEXT_ID = "next_id"
+        const val VERSION = 2
     }
 }

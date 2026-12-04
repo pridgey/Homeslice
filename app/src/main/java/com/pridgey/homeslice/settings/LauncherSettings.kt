@@ -70,6 +70,29 @@ class LauncherSettings(context: Context) {
     val narrowColumns = int("narrow_columns", 4)
     val narrowRows = int("narrow_rows", 6)
 
+    // ---- Folded and unfolded homes ----
+    /** "SEPARATE": each screen keeps its own home. "MIRRORED": one home (the folded one) everywhere. */
+    val homeMode = string("home_mode", "SEPARATE")
+    /** With separate homes, put newly added apps and widgets on both. */
+    val syncAdds = bool("sync_adds", true)
+    /** What the half-width launcher next to a side app shows: "FOLDED" home, or a "MINI" unfolded home. */
+    val sideLayout = string("side_layout", "FOLDED")
+    /** Last seen size of each home's area in dp, used to preview one home while on the other screen. */
+    val foldedAreaW = int("folded_area_w", 400)
+    val foldedAreaH = int("folded_area_h", 640)
+    val unfoldedAreaW = int("unfolded_area_w", 860)
+    val unfoldedAreaH = int("unfolded_area_h", 500)
+
+    // ---- Placement ----
+    /** Half-cell positioning and sizing, like Nova's subgrid. */
+    val subgrid = bool("subgrid", false)
+    /** Let items overlap; the menu then offers bring to front / send to back. */
+    val allowOverlap = bool("allow_overlap", false)
+
+    // ---- Widgets ----
+    /** The shared look every widget uses unless it has its own (a serialized WidgetStyle). */
+    val globalWidgetStyle = string("global_widget_style", "")
+
     // ---- App drawer ----
     val hiddenApps = stringSet("hidden_apps")
     val hiddenInSearch = bool("hidden_in_search", true)
