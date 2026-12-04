@@ -69,6 +69,7 @@ private fun ClockWidget(modifier: Modifier) {
         val timePx = with(density) { minOf(maxHeight.toPx() * 0.6f, maxWidth.toPx() * 0.3f) }
         val timeSp = with(density) { timePx.toSp() }
         val dateSp = with(density) { (timePx * 0.24f).coerceIn(12.dp.toPx(), 24.dp.toPx()).toSp() }
+        val showDate = maxHeight > 72.dp
         Column(verticalArrangement = Arrangement.Center) {
             Text(
                 now.format(timeFormat),
@@ -76,7 +77,7 @@ private fun ClockWidget(modifier: Modifier) {
                     .copy(fontSize = timeSp, lineHeight = timeSp, fontWeight = FontWeight.Light),
                 maxLines = 1,
             )
-            if (maxHeight > 72.dp) {
+            if (showDate) {
                 Text(
                     now.format(dateFormat),
                     style = MaterialTheme.typography.titleMedium.merge(OnWallpaperText)

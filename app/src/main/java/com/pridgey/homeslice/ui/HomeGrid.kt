@@ -366,8 +366,8 @@ private fun AppWidgetItem(widgetId: Int, onLongPress: () -> Unit) {
         val heightDp = maxHeight.value
         AndroidView(
             factory = { ctx ->
-                (actions.app.widgetHost.createView(ctx, widgetId, info) as HomesliceWidgetView).apply {
-                    onLongPress = { longPress() }
+                (actions.app.widgetHost.createView(ctx, widgetId, info) as HomesliceWidgetView).also { view ->
+                    view.onLongPress = { longPress() }
                 }
             },
             update = { it.setSizeDp(widthDp, heightDp) },
