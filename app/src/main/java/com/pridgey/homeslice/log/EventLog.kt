@@ -29,6 +29,7 @@ object EventLog {
         LAYOUT,  // what the launcher decided to do with its space
         APPS,    // app list and package changes
         LAUNCH,  // apps and shortcuts launched
+        NAV,     // gesture navigation and the button bar
         SETTING, // debug settings toggled
         MARK,    // markers you add by hand
         ERR,     // failures and crashes

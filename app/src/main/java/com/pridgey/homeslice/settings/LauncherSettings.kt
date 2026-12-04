@@ -93,6 +93,16 @@ class LauncherSettings(context: Context) {
     /** The shared look every widget uses unless it has its own (a serialized WidgetStyle). */
     val globalWidgetStyle = string("global_widget_style", "")
 
+    // Gesture navigation (HyperOS forces buttons with a third-party launcher)
+    val gestureNav = bool("gesture_nav", false)
+    val hideNavButtons = bool("hide_nav_buttons", true)
+    val gestureBottomDp = int("gesture_bottom_dp", 20)
+    val gestureSideDp = int("gesture_side_dp", 16)
+    val gestureHandle = bool("gesture_handle", true)
+    val gestureHaptics = bool("gesture_haptics", true)
+    val gestureQuickSwitch = bool("gesture_quick_switch", true)
+    val gestureBackEdges = string("gesture_back_edges", "BOTH") // BOTH | LEFT | RIGHT | NONE
+
     // ---- App drawer ----
     val hiddenApps = stringSet("hidden_apps")
     val hiddenInSearch = bool("hidden_in_search", true)
