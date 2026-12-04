@@ -45,8 +45,11 @@ object EventLog {
     private const val MAX_SESSION_FILES = 10
 
     private val buffer = ArrayDeque<Entry>()
-    private val _entries = MutableStateFlow<List<Entry>>(emptyList())
-    val entries: StateFlow<List<Entry>> = _entries
+    private val _version = MutableStateFlow(0L)
+    /** Bumps on every new entry. The log viewer watches this and copies the buffer only then. */
+    val version: StateFlow<Long> = _version
+
+    fun snapshot(): List<Entry> = synchronized(buffer) { buffer.toList() }
 
     private val lastByKey = ConcurrentHashMap<String, String>()
     private val writer = Executors.newSingleThreadExecutor { r ->
@@ -95,7 +98,7 @@ object EventLog {
     fun clearMemory() {
         synchronized(buffer) {
             buffer.clear()
-            _entries.value = emptyList()
+            _version.value += 1
         }
     }
 
@@ -105,7 +108,7 @@ object EventLog {
         synchronized(buffer) {
             buffer.addLast(entry)
             while (buffer.size > MAX_IN_MEMORY) buffer.removeFirst()
-            _entries.value = buffer.toList()
+            _version.value += 1
         }
         return entry
     }

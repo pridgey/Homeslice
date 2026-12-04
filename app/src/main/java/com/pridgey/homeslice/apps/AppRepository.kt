@@ -18,9 +18,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import com.pridgey.homeslice.log.EventLog
-import com.pridgey.homeslice.settings.LauncherSettings
 import com.pridgey.homeslice.log.EventLog.Tag
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +46,7 @@ data class AppEntry(
  * Every launchable activity across all profiles (personal, work, private space),
  * kept current through LauncherApps callbacks, plus icons, launching and shortcuts.
  */
-class AppRepository(private val context: Context, private val settings: LauncherSettings) {
+class AppRepository(private val context: Context) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val userManager = context.getSystemService(UserManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -60,7 +60,10 @@ class AppRepository(private val context: Context, private val settings: Launcher
 
     private val iconSizePx = (ICON_SIZE_DP * context.resources.displayMetrics.density).roundToInt()
     private val iconDensity = context.resources.displayMetrics.densityDpi
-    private val icons = LruCache<String, ImageBitmap>(500)
+    private val icons = object : LruCache<String, ImageBitmap>(ICON_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 / 1024
+    }
+    private var prewarm: Job? = null
 
     private val _iconGeneration = MutableStateFlow(0)
     /** Bumps when cached icons were dropped, so visible tiles reload theirs. */
@@ -124,6 +127,13 @@ class AppRepository(private val context: Context, private val settings: Launcher
         entries.sortWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
         infos = newInfos
         _apps.value = entries
+        // Decode every icon off the main thread now, so opening the drawer never shows blanks.
+        prewarm?.cancel()
+        prewarm = scope.launch(Dispatchers.IO) {
+            val started = System.currentTimeMillis()
+            entries.forEach { icon(it) }
+            EventLog.log(Tag.APPS, "icons ready: ${entries.size} in ${System.currentTimeMillis() - started} ms")
+        }
         EventLog.log(Tag.APPS, "app list loaded ($reason): ${entries.size} activities across ${profiles.size} profile(s)")
     }
 
@@ -156,45 +166,38 @@ class AppRepository(private val context: Context, private val settings: Launcher
     // ---- Actions ----
 
     /**
-     * @param freeArea the uncovered part of the screen (screen pixels) when another window
-     *   covers the launcher, or null when nothing does. Only then does the launch strategy apply.
-     * @param source the view the tap came from (and the icon's bounds in its window). Launches
-     *   that call startActivity use the home activity behind this view as the caller, the way a
-     *   typical launcher does, rather than the application context.
+     * Opens an app from the home screen.
+     *
+     * Personal-profile apps are started with startActivity from the home activity itself (the
+     * view's context), not through LauncherApps. On HyperOS that's what makes a tap on home fill
+     * the second half of a pending split screen; through LauncherApps the split was dismissed
+     * and the app opened full screen. Other profiles still need LauncherApps.
+     *
+     * @param freeArea the uncovered part of the screen when another window covers the launcher,
+     *   or null. Only used for the outcome log line.
+     * @param source the view the tap came from, for the caller and the zoom-from-icon animation.
      */
     fun launch(entry: AppEntry, sourceBounds: Rect?, from: String, freeArea: Rect?, source: LaunchSource?) {
-        val strategy = if (freeArea == null) LaunchStrategy.NORMAL else settings.launchStrategy.value
         val caller: Context = source?.view?.context ?: context
         EventLog.log(
             Tag.LAUNCH,
             "launch ${entry.component.flattenToShortString()} (user ${serial(entry.user)}) from $from" +
-                " · strategy ${strategy.name}" +
-                (freeArea?.let { " · free area ${it.toShortString()}" } ?: " · nothing covering") +
-                (sourceBounds?.let { " · icon at ${it.toShortString()}" } ?: "") +
-                " · caller ${caller.javaClass.simpleName}",
+                (freeArea?.let { " · free area ${it.toShortString()}" } ?: ""),
         )
-        val usesStartActivity = strategy in setOf(LaunchStrategy.ADJACENT, LaunchStrategy.DIRECT, LaunchStrategy.DIRECT_ANIMATED)
-        val result = if (usesStartActivity && !entry.isWorkProfile) {
-            // The same intent LauncherApps would build, sent from the home activity itself.
-            var flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-            if (strategy == LaunchStrategy.ADJACENT) flags = flags or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+        val options = LaunchOptions.scaleUp(source)
+        val result = if (!entry.isWorkProfile) {
             val intent = Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(entry.component)
-                .addFlags(flags)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             intent.sourceBounds = sourceBounds
-            val options = if (strategy == LaunchStrategy.DIRECT_ANIMATED) LaunchOptions.scaleUp(source) else null
             runCatching { caller.startActivity(intent, options) }
         } else {
-            if (usesStartActivity) {
-                EventLog.log(Tag.LAUNCH, "${strategy.name} can't start work-profile apps; using LauncherApps")
-            }
-            val options = freeArea?.let { LaunchOptions.build(strategy, it) }
             runCatching { launcherApps.startMainActivity(entry.component, entry.user, sourceBounds, options) }
         }
         result
-            .onSuccess { LaunchOptions.checkOutcome(entry.packageName, strategy, freeArea) }
-            .onFailure { EventLog.log(Tag.ERR, "launch failed for ${entry.key} [${strategy.name}]: $it") }
+            .onSuccess { LaunchOptions.checkOutcome(entry.packageName, freeArea) }
+            .onFailure { EventLog.log(Tag.ERR, "launch failed for ${entry.key}: $it") }
     }
 
     fun openAppInfo(entry: AppEntry) {
@@ -242,7 +245,9 @@ class AppRepository(private val context: Context, private val settings: Launcher
     private fun serial(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
 
     companion object {
-        const val ICON_SIZE_DP = 52
+        const val ICON_SIZE_DP = 56
+        /** About 300 icons at 56 dp on this screen. */
+        private const val ICON_CACHE_KB = 48 * 1024
         private const val MAX_SHORTCUTS = 4
     }
 }
