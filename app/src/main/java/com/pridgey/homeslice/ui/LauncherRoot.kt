@@ -46,13 +46,21 @@ import com.pridgey.homeslice.log.EventLog.Tag
 import com.pridgey.homeslice.occlusion.LayoutPlanner
 import com.pridgey.homeslice.occlusion.OcclusionState
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
 private val MIN_AREA_WIDTH = 200.dp
 private val MIN_AREA_HEIGHT = 240.dp
 
 @Composable
-fun LauncherRoot(app: LauncherApp, homePresses: SharedFlow<Unit>, onExportLog: () -> Unit) {
+fun LauncherRoot(
+    app: LauncherApp,
+    homePresses: SharedFlow<Unit>,
+    isDefaultHome: StateFlow<Boolean>,
+    onRequestDefaultHome: () -> Unit,
+    onExportLog: () -> Unit,
+) {
+    val defaultHome by isDefaultHome.collectAsStateWithLifecycle()
     val apps by app.apps.apps.collectAsStateWithLifecycle()
     val pinnedKeys by app.home.pinned.collectAsStateWithLifecycle()
     val reflowEnabled by app.settings.reflowEnabled.collectAsStateWithLifecycle()
@@ -155,6 +163,8 @@ fun LauncherRoot(app: LauncherApp, homePresses: SharedFlow<Unit>, onExportLog: (
                         pinned = pinnedApps,
                         repo = app.apps,
                         home = app.home,
+                        isDefaultHome = defaultHome,
+                        onRequestDefaultHome = onRequestDefaultHome,
                         onOpenDrawer = { drawerOpen = true },
                         onOpenDebug = { debugOpen = true },
                     )
@@ -186,6 +196,8 @@ fun LauncherRoot(app: LauncherApp, homePresses: SharedFlow<Unit>, onExportLog: (
                 plan = plan,
                 serviceConnected = serviceConnected,
                 windowCount = windows.size,
+                isDefaultHome = defaultHome,
+                onRequestDefaultHome = onRequestDefaultHome,
                 onClose = { debugOpen = false },
                 onExportLog = onExportLog,
             )

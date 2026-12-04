@@ -1,13 +1,18 @@
 package com.pridgey.homeslice
 
+import android.app.Activity
+import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -21,12 +26,30 @@ import com.pridgey.homeslice.log.EventLog.Tag
 import com.pridgey.homeslice.ui.LauncherRoot
 import com.pridgey.homeslice.ui.LauncherTheme
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     /** Fires when Home is pressed while the launcher is already showing. */
     private val homePresses = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    private val roleManager by lazy { getSystemService(RoleManager::class.java) }
+    private val _isDefaultHome = MutableStateFlow(false)
+    /** Whether Homeslice is the default home app right now. Rechecked on every resume. */
+    val isDefaultHome: StateFlow<Boolean> = _isDefaultHome
+    private var homeRequestFromButton = false
+
+    private val homeRoleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        refreshDefaultHome()
+        EventLog.log(Tag.LIFE, "default home request result=${result.resultCode} isDefault=${_isDefaultHome.value}")
+        // If the system dialog was declined or blocked (HyperOS may do either) and you asked for it
+        // yourself, fall back to the Default apps screen.
+        if (result.resultCode != Activity.RESULT_OK && !_isDefaultHome.value && homeRequestFromButton) {
+            openHomeSettings()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -56,9 +79,51 @@ class MainActivity : ComponentActivity() {
         val app = application as LauncherApp
         setContent {
             LauncherTheme {
-                LauncherRoot(app = app, homePresses = homePresses, onExportLog = ::exportLog)
+                LauncherRoot(
+                    app = app,
+                    homePresses = homePresses,
+                    isDefaultHome = isDefaultHome,
+                    onRequestDefaultHome = { requestDefaultHome(fromButton = true) },
+                    onExportLog = ::exportLog,
+                )
             }
         }
+
+        // First launch: ask once to become the home app. After that the banner and debug panel offer it.
+        refreshDefaultHome()
+        val prefs = getSharedPreferences("activity", Context.MODE_PRIVATE)
+        if (!_isDefaultHome.value && !prefs.getBoolean(KEY_ASKED_HOME, false)) {
+            prefs.edit().putBoolean(KEY_ASKED_HOME, true).apply()
+            requestDefaultHome(fromButton = false)
+        }
+    }
+
+    private fun refreshDefaultHome() {
+        val held = runCatching { roleManager.isRoleHeld(RoleManager.ROLE_HOME) }.getOrDefault(false)
+        _isDefaultHome.value = held
+        EventLog.logIfChanged("default-home", Tag.LIFE, "default home app: ${if (held) "Homeslice" else "another launcher"}")
+    }
+
+    private fun requestDefaultHome(fromButton: Boolean) {
+        homeRequestFromButton = fromButton
+        val available = runCatching { roleManager.isRoleAvailable(RoleManager.ROLE_HOME) }.getOrDefault(false)
+        EventLog.log(Tag.LIFE, "asking to become default home (role available=$available, from button=$fromButton)")
+        if (!available) {
+            if (fromButton) openHomeSettings()
+            return
+        }
+        runCatching { homeRoleRequest.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)) }
+            .onFailure {
+                EventLog.log(Tag.ERR, "home role request failed: $it")
+                if (fromButton) openHomeSettings()
+            }
+    }
+
+    private fun openHomeSettings() {
+        EventLog.log(Tag.LIFE, "opening Default home app settings")
+        runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+            .recoverCatching { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+            .onFailure { EventLog.log(Tag.ERR, "couldn't open home settings: $it") }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -81,7 +146,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); EventLog.log(Tag.LIFE, "start") }
-    override fun onResume() { super.onResume(); EventLog.log(Tag.LIFE, "resume"); logWindowMetrics("resume") }
+    override fun onResume() {
+        super.onResume()
+        EventLog.log(Tag.LIFE, "resume")
+        logWindowMetrics("resume")
+        refreshDefaultHome()
+    }
     override fun onPause() { super.onPause(); EventLog.log(Tag.LIFE, "pause") }
     override fun onStop() { super.onStop(); EventLog.log(Tag.LIFE, "stop") }
     override fun onDestroy() { EventLog.log(Tag.LIFE, "destroy (finishing=$isFinishing)"); super.onDestroy() }
@@ -140,5 +210,9 @@ class MainActivity : ComponentActivity() {
             .putExtra(Intent.EXTRA_SUBJECT, "Homeslice log ${file.name}")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, "Export launcher log"))
+    }
+
+    private companion object {
+        const val KEY_ASKED_HOME = "asked_default_home"
     }
 }

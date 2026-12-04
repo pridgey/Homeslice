@@ -64,6 +64,8 @@ fun DebugPanel(
     plan: LayoutPlan,
     serviceConnected: Boolean,
     windowCount: Int,
+    isDefaultHome: Boolean,
+    onRequestDefaultHome: () -> Unit,
     onClose: () -> Unit,
     onExportLog: () -> Unit,
 ) {
@@ -79,7 +81,10 @@ fun DebugPanel(
         if (showLog) {
             LogViewer(onBack = { showLog = false })
         } else {
-            DebugControls(app, plan, serviceConnected, windowCount, onClose, onExportLog, onShowLog = { showLog = true })
+            DebugControls(
+                app, plan, serviceConnected, windowCount, isDefaultHome, onRequestDefaultHome, onClose, onExportLog,
+                onShowLog = { showLog = true },
+            )
         }
     }
 }
@@ -90,6 +95,8 @@ private fun DebugControls(
     plan: LayoutPlan,
     serviceConnected: Boolean,
     windowCount: Int,
+    isDefaultHome: Boolean,
+    onRequestDefaultHome: () -> Unit,
     onClose: () -> Unit,
     onExportLog: () -> Unit,
     onShowLog: () -> Unit,
@@ -112,6 +119,13 @@ private fun DebugControls(
             TextButton(onClick = onClose) { Text("Close") }
         }
 
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Default home app: ${if (isDefaultHome) "Homeslice" else "another launcher"}",
+                modifier = Modifier.weight(1f),
+            )
+            if (!isDefaultHome) OutlinedButton(onClick = onRequestDefaultHome) { Text("Set as home") }
+        }
         Text("Window tracking: ${if (serviceConnected) "on" else "off"} · $windowCount windows seen")
         Text("Layout: ${plan.mode}")
         Text(

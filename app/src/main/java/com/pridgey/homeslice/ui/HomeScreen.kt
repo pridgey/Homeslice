@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +37,8 @@ fun HomeScreen(
     pinned: List<AppEntry>,
     repo: AppRepository,
     home: HomeStore,
+    isDefaultHome: Boolean,
+    onRequestDefaultHome: () -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenDebug: () -> Unit,
 ) {
@@ -54,6 +58,7 @@ fun HomeScreen(
             }
             .padding(12.dp),
     ) {
+        if (!isDefaultHome) DefaultHomeBanner(onRequestDefaultHome)
         if (pinned.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
@@ -107,6 +112,25 @@ private fun HomeGrid(pinned: List<AppEntry>, repo: AppRepository, home: HomeStor
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DefaultHomeBanner(onRequestDefaultHome: () -> Unit) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        tonalElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Homeslice isn't your home app yet, so Home goes to your old launcher.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.padding(4.dp))
+            Button(onClick = onRequestDefaultHome) { Text("Set as home") }
         }
     }
 }

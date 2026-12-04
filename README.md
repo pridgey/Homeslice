@@ -25,7 +25,11 @@ Build locally (needs JDK 17 and the Android SDK):
 adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Then make it the home app: *Settings › Apps › Default apps › Home app › Homeslice*, or press Home and pick it.
+Then make it the home app. On first launch Homeslice asks Android to make it the default home app; if you skip that, a banner on the home screen and the debug panel both have a **Set as home** button. If HyperOS blocks the request, the button opens *Default apps › Home app* instead. With USB debugging on, this also works from a computer:
+
+```sh
+adb shell cmd package set-home-activity com.pridgey.homeslice/.MainActivity
+```
 
 ## Turn on window tracking
 
