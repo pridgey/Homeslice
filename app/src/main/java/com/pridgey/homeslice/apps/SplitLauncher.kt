@@ -51,8 +51,12 @@ class SplitLauncher(private val context: Context, private val repo: AppRepositor
 
             val accepted = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
             EventLog.log(Tag.LAUNCH, "pair: split-screen request ${if (accepted) "accepted" else "refused"}")
-            val split = waitForWindows(3_000) { list ->
-                list.any { it.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER }
+            val hasDivider = { list: List<WindowSnapshot> -> list.any { it.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER } }
+            var split = if (accepted) waitForWindows(3_000, hasDivider) else null
+            if (split == null) {
+                // HyperOS refuses the request with a third-party launcher; use its window handle instead.
+                EventLog.log(Tag.LAUNCH, "pair: trying the HyperOS window handle")
+                if (HyperWindowControls.enterSplit(service, first.packageName)) split = waitForWindows(3_000, hasDivider)
             }
             if (split == null) {
                 fail("HyperOS didn't start split screen. Put ${first.label} on the side, then open ${second.label}.")

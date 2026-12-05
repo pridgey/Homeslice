@@ -25,6 +25,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.WindowManager
+import com.pridgey.homeslice.apps.HyperWindowControls
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
 import com.pridgey.homeslice.occlusion.OcclusionService
@@ -272,7 +273,7 @@ class GestureNav(
         splitBusy = true
         scope.launch {
             try {
-                sideHome(keepPkg)
+                sideHome(keepPkg, gone.packageName)
             } finally {
                 splitBusy = false
             }
@@ -282,15 +283,33 @@ class GestureNav(
 
     private var splitBusy = false
 
-    private suspend fun sideHome(keepPkg: String) {
+    private suspend fun sideHome(keepPkg: String, gonePkg: String) {
         fun hasDivider(list: List<WindowSnapshot>) = list.any { it.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER }
         suspend fun waitFor(ms: Long, test: (List<WindowSnapshot>) -> Boolean) =
             withTimeoutOrNull(ms) { OcclusionState.windows.first(test) }
 
-        // 1. Leave split screen.
+        fun goneShown(list: List<WindowSnapshot>) =
+            list.any { it.packageName == gonePkg && it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.bounds.width() > 200 }
+
+        // 1. Leave split screen: the accessibility request if HyperOS allows it, else close that
+        //    side from its window handle.
         val exited = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
-        if (waitFor(1_500) { !hasDivider(it) } == null) {
-            EventLog.log(Tag.NAV, "side home: split didn't end (request ${if (exited) "accepted" else "refused"}); going home instead")
+        var ended = exited && waitFor(1_500) { !hasDivider(it) } != null
+        if (!ended) {
+            EventLog.log(Tag.NAV, "side home: split request ${if (exited) "ignored" else "refused"}; closing $gonePkg from its window handle")
+            if (HyperWindowControls.closeSide(service, gonePkg)) {
+                val after = waitFor(2_000) { !hasDivider(it) || !goneShown(it) }
+                if (after != null && hasDivider(after) && !goneShown(after)) {
+                    // HyperOS already left the kept app on its side with home in the other half.
+                    EventLog.log(Tag.NAV, "side home: done (closing the side left home in its place)")
+                    confirmGestures()
+                    return
+                }
+                ended = after != null
+            }
+        }
+        if (!ended) {
+            EventLog.log(Tag.NAV, "side home: couldn't leave split screen; going home instead")
             action("home (side home fallback)", AccessibilityService.GLOBAL_ACTION_HOME)
             return
         }
@@ -307,7 +326,8 @@ class GestureNav(
         }
         // 3. Split again with it; HyperOS puts home in the other half.
         val again = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
-        val result = waitFor(2_000) { hasDivider(it) }
+        var result = if (again) waitFor(2_000) { hasDivider(it) } else null
+        if (result == null && HyperWindowControls.enterSplit(service, keepPkg)) result = waitFor(3_000) { hasDivider(it) }
         val kept = OcclusionState.windows.value.firstOrNull { it.packageName == keepPkg && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
         EventLog.log(
             Tag.NAV,
