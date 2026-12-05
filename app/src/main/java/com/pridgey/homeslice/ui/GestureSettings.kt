@@ -129,7 +129,22 @@ fun GestureSettings(s: LauncherSettings) {
             },
             hide, granted,
         ) { s.hideNavButtons.set(it) }
-        Toggle("Swipe along the bottom for the previous app", null, s.gestureQuickSwitch)
+        Toggle("Swipe along the bottom to switch apps", "Right goes back through recent apps, left comes forward again", s.gestureQuickSwitch)
+        val blocked by s.quickSwitchBlocked.state.collectAsStateWithLifecycle()
+        if (blocked) {
+            Step(
+                "HyperOS blocked an app switch",
+                "In Homeslice's app info, open Other permissions and allow “Open new windows while running in the background” " +
+                    "(and “Display pop-up windows”, if listed). This note clears after the next switch that works.",
+            ) {
+                FilledTonalButton(onClick = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }) { Text("Open Homeslice app info") }
+            }
+        }
         Toggle("Show the handle", null, s.gestureHandle)
         Toggle("Vibrate on gestures", null, s.gestureHaptics)
         Text("Back from", style = MaterialTheme.typography.bodyLarge)

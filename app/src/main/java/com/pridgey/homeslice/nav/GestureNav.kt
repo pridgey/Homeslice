@@ -4,6 +4,7 @@ import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.annotation.SuppressLint
+import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -103,8 +104,10 @@ object NavBar {
 class GestureNav(
     private val service: AccessibilityService,
     private val settings: LauncherSettings,
-    /** The app to go back to for the sideways swipe, or null. */
-    private val previousApp: () -> String?,
+    /** Recently used apps (not home screens), newest first. */
+    private val recentApps: () -> List<String>,
+    /** The app or home screen in front right now. */
+    private val currentApp: () -> String?,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val wm = service.getSystemService(WindowManager::class.java)
@@ -226,16 +229,53 @@ class GestureNav(
         EventLog.log(Tag.NAV, "gesture: $name${if (ok) "" else " (refused)"}")
     }
 
-    private fun switchToPrevious() {
-        val pkg = previousApp()
+    // Quick switch works like stock Android: swipe right to step back through recent apps, swipe
+    // left to step forward again. The order is frozen while you're switching, so repeated swipes
+    // walk the list instead of bouncing between two apps; it unfreezes after a pause.
+    private var session: List<String> = emptyList()
+    private var cursor = -1
+    private var lastSwitch = 0L
+
+    /** [older] = swipe right (back in time); otherwise swipe left (forward). */
+    private fun switchApp(older: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastSwitch > SESSION_MS || session.isEmpty()) {
+            session = recentApps()
+            cursor = session.indexOf(currentApp()) // -1 when on a home screen
+        }
+        // With nowhere to go forward yet, either direction means "previous app".
+        val step = if (older || cursor <= 0) 1 else -1
+        val next = cursor + step
+        val pkg = session.getOrNull(next)
         if (pkg == null) {
-            EventLog.log(Tag.NAV, "gesture: previous app (none known)")
+            EventLog.log(Tag.NAV, "gesture: switch app (no ${if (step > 0) "older" else "newer"} app; known=${session.size})")
             return
         }
-        val intent = service.packageManager.getLaunchIntentForPackage(pkg)
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        val ok = intent != null && runCatching { service.startActivity(intent) }.isSuccess
-        EventLog.log(Tag.NAV, "gesture: previous app $pkg${if (ok) "" else " (failed)"}")
+        cursor = next
+        lastSwitch = now
+        val intent = service.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val options = if (step > 0) {
+            ActivityOptions.makeCustomAnimation(service, android.R.anim.slide_in_left, android.R.anim.slide_out_right)
+        } else {
+            ActivityOptions.makeCustomAnimation(service, android.R.anim.fade_in, android.R.anim.fade_out)
+        }
+        val sent = intent != null && runCatching { service.startActivity(intent, options.toBundle()) }.isSuccess
+        EventLog.log(Tag.NAV, "gesture: switch to $pkg (${next + 1}/${session.size})${if (sent) "" else " (failed)"}")
+        if (!sent) return
+        // HyperOS can silently ignore the request; check that the app really came to the front.
+        handler.postDelayed({
+            val front = currentApp()
+            if (front == pkg) {
+                if (settings.quickSwitchBlocked.value) settings.quickSwitchBlocked.set(false)
+            } else {
+                EventLog.log(
+                    Tag.NAV,
+                    "switch to $pkg didn't happen (front is $front): HyperOS may be blocking " +
+                        "'Open new windows while running in the background' for Homeslice",
+                )
+                settings.quickSwitchBlocked.set(true)
+            }
+        }, 1_000)
     }
 
     private enum class Edge { BOTTOM, LEFT, RIGHT }
@@ -244,7 +284,8 @@ class GestureNav(
     private inner class Zone(val edge: Edge) : View(service) {
         private val slop = 8 * density
         private val upDistance = 56 * density
-        private val sideDistance = 64 * density
+        private val sideDistance = 44 * density
+        private val sideFlick = 28 * density
         private val backDistance = 36 * density
         private val restSlop = 12 * density
         private var downX = 0f
@@ -304,6 +345,7 @@ class GestureNav(
                     tracker?.addMovement(e)
                     tracker?.computeCurrentVelocity(1000)
                     val vy = -(tracker?.yVelocity ?: 0f) / density
+                    val vx = (tracker?.xVelocity ?: 0f) / density
                     handler.removeCallbacks(hold)
                     val dx = e.rawX - downX
                     val up = downY - e.rawY
@@ -318,7 +360,10 @@ class GestureNav(
                         // A quick flick counts even if it's short.
                         edge == Edge.BOTTOM && mode == Mode.NONE && up > slop * 2 && vy > 900 ->
                             action("home (flick)", AccessibilityService.GLOBAL_ACTION_HOME)
-                        edge == Edge.BOTTOM && mode == Mode.SIDEWAYS && settings.gestureQuickSwitch.value -> switchToPrevious()
+                        edge == Edge.BOTTOM && mode == Mode.SIDEWAYS && settings.gestureQuickSwitch.value -> switchApp(older = dx > 0)
+                        // A short, quick sideways flick counts too.
+                        edge == Edge.BOTTOM && mode == Mode.NONE && settings.gestureQuickSwitch.value &&
+                            abs(dx) > sideFlick && abs(dx) > abs(up) && abs(vx) > 400 -> switchApp(older = dx > 0)
                         edge != Edge.BOTTOM && backArmed -> action("back", AccessibilityService.GLOBAL_ACTION_BACK)
                     }
                     reset()
@@ -331,16 +376,16 @@ class GestureNav(
         private fun bottomMove(dx: Float, up: Float, x: Float, y: Float) {
             when (mode) {
                 Mode.NONE -> when {
+                    abs(dx) > sideDistance && abs(dx) > up * 1.2f -> {
+                        mode = Mode.SIDEWAYS
+                        tick()
+                    }
                     up > upDistance && up > abs(dx) -> {
                         mode = Mode.UP
                         tick()
                         anchorX = x
                         anchorY = y
                         handler.postDelayed(hold, HOLD_MS)
-                    }
-                    abs(dx) > sideDistance && abs(dx) > up * 2 -> {
-                        mode = Mode.SIDEWAYS
-                        tick()
                     }
                 }
                 // Restart the pause timer only on real movement; a resting finger still jitters a little.
@@ -408,6 +453,8 @@ class GestureNav(
 
     private companion object {
         const val HOLD_MS = 180L
+        /** How long after a switch further swipes keep walking the same list. */
+        const val SESSION_MS = 3_000L
         /** Release speed (dp/s) below which an upward swipe counts as "stopped". */
         const val SLOW_RELEASE_DP = 250f
         const val VERIFY_MS = 30_000L

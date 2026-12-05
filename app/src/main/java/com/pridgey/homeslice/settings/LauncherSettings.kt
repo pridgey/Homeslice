@@ -106,6 +106,8 @@ class LauncherSettings(context: Context) {
     val gestureVerified = bool("gesture_verified", false)
     /** Turn the accessibility service back on when HyperOS switches it off (needs the adb grant). */
     val keepServiceOn = bool("keep_service_on", true)
+    /** Set when a quick switch was silently ignored (HyperOS background-start permission). */
+    val quickSwitchBlocked = bool("quick_switch_blocked", false)
 
     // ---- App drawer ----
     val hiddenApps = stringSet("hidden_apps")

@@ -36,7 +36,12 @@ class OcclusionService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        gestures = GestureNav(this, (application as LauncherApp).settings) { previousApp() }.also { it.start() }
+        gestures = GestureNav(
+            this,
+            (application as LauncherApp).settings,
+            recentApps = { recentApps.toList() },
+            currentApp = { currentForeground },
+        ).also { it.start() }
         OcclusionState._serviceConnected.value = true
         EventLog.log(Tag.A11Y, "service connected")
         schedule("service connected")
@@ -88,9 +93,6 @@ class OcclusionService : AccessibilityService() {
         recentApps.addFirst(pkg)
         while (recentApps.size > 10) recentApps.removeLast()
     }
-
-    /** The most recent app other than the one in front (from home, that's the last app used). */
-    private fun previousApp(): String? = recentApps.firstOrNull { it != currentForeground }
 
     private var homes: Set<String>? = null
     private fun homePackages(): Set<String> = homes ?: run {
