@@ -39,15 +39,25 @@ object HyperWindowControls {
     suspend fun closeSide(service: AccessibilityService, pkg: String) = useMenu(service, pkg, CLOSE, "close")
 
     private suspend fun useMenu(service: AccessibilityService, pkg: String, labels: List<String>, what: String): Boolean {
-        val windows = OcclusionState.windows.value
-        val app = windows
-            .filter { it.packageName == pkg && it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.bounds.width() > 200 }
-            .maxByOrNull { it.bounds.width() * it.bounds.height() }
+        // Right after an app opens it's still animating and its handle may not exist yet; wait
+        // until the window has stopped moving and the handle is there.
+        var windows = OcclusionState.windows.value
+        var app: WindowSnapshot? = null
+        var handle: WindowSnapshot? = null
+        var lastBounds: Rect? = null
+        val deadline = System.currentTimeMillis() + 2_500
+        while (System.currentTimeMillis() < deadline) {
+            windows = OcclusionState.windows.value
+            app = appWindow(windows, pkg)
+            handle = app?.let { a -> windows.firstOrNull { isHandle(it, a.bounds) } }
+            if (app != null && handle != null && app.bounds == lastBounds) break
+            lastBounds = app?.bounds
+            delay(150)
+        }
         if (app == null) {
             EventLog.log(Tag.LAUNCH, "window controls: $pkg has no window on screen")
             return false
         }
-        val handle = windows.firstOrNull { isHandle(it, app.bounds) }
         if (handle == null) {
             EventLog.log(Tag.LAUNCH, "window controls: no HyperOS handle above $pkg ${app.bounds.toShortString()}")
             return false
@@ -88,6 +98,21 @@ object HyperWindowControls {
         }
         EventLog.log(Tag.LAUNCH, "window controls: pressed '${label(target)}' (${if (clicked) "ok" else "failed"})")
         return clicked
+    }
+
+    private fun appWindow(list: List<WindowSnapshot>, pkg: String) = list
+        .filter { it.packageName == pkg && it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.bounds.width() > 200 }
+        .maxByOrNull { it.bounds.width() * it.bounds.height() }
+
+    /** Swaps the two sides of a split by double-tapping the divider, as you would by hand. */
+    suspend fun swapSides(service: AccessibilityService): Boolean {
+        val divider = OcclusionState.windows.value.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER }
+            ?: return false.also { EventLog.log(Tag.LAUNCH, "window controls: no divider to swap") }
+        val x = divider.bounds.exactCenterX()
+        val y = divider.bounds.exactCenterY()
+        val ok = tap(service, x, y) && run { delay(90); tap(service, x, y) }
+        EventLog.log(Tag.LAUNCH, "window controls: double-tapped divider ${divider.bounds.toShortString()} to swap (${if (ok) "sent" else "refused"})")
+        return ok
     }
 
     /** The small SystemUI handle centred near the top of an app window. */

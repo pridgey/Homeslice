@@ -273,7 +273,7 @@ class GestureNav(
         splitBusy = true
         scope.launch {
             try {
-                sideHome(keepPkg, gone.packageName.orEmpty())
+                sideHome(keepPkg, gone.packageName.orEmpty(), keepWasLeft = !swipedLeft)
             } finally {
                 splitBusy = false
             }
@@ -283,7 +283,7 @@ class GestureNav(
 
     private var splitBusy = false
 
-    private suspend fun sideHome(keepPkg: String, gonePkg: String) {
+    private suspend fun sideHome(keepPkg: String, gonePkg: String, keepWasLeft: Boolean) {
         fun hasDivider(list: List<WindowSnapshot>) = list.any { it.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER }
         suspend fun waitFor(ms: Long, test: (List<WindowSnapshot>) -> Boolean) =
             withTimeoutOrNull(ms) { OcclusionState.windows.first(test) }
@@ -328,7 +328,16 @@ class GestureNav(
         val again = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
         var result = if (again) waitFor(2_000) { hasDivider(it) } else null
         if (result == null && HyperWindowControls.enterSplit(service, keepPkg)) result = waitFor(3_000) { hasDivider(it) }
-        val kept = OcclusionState.windows.value.firstOrNull { it.packageName == keepPkg && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        var kept = OcclusionState.windows.value.firstOrNull { it.packageName == keepPkg && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        // HyperOS puts a newly split app on the left; put it back where it was.
+        val divider = result?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER }
+        if (kept != null && divider != null && (kept.bounds.centerX() < divider.bounds.centerX()) != keepWasLeft) {
+            delay(400)
+            if (HyperWindowControls.swapSides(service)) {
+                delay(900)
+                kept = OcclusionState.windows.value.firstOrNull { it.packageName == keepPkg && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            }
+        }
         EventLog.log(
             Tag.NAV,
             "side home: ${if (result != null) "done" else "split didn't restart (request ${if (again) "accepted" else "refused"})"}; " +
