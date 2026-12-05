@@ -115,6 +115,10 @@ fun SettingsScreen(
                 )
                 CopyLayoutButtons()
             }
+            UnfoldAnimationSettings(s)
+
+            Section("Wallpaper")
+            WallpaperSettings(s)
 
             Section("Home screen")
             SwitchRow("Search bar", null, s.searchBar)

@@ -91,6 +91,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.LauncherApp
 import com.pridgey.homeslice.apps.AppEntry
 import android.view.WindowManager
+import kotlin.math.abs
+import com.pridgey.homeslice.wallpaper.WallpaperPlaylist
 import com.pridgey.homeslice.home.HomeItem
 import com.pridgey.homeslice.home.HomeProfile
 import com.pridgey.homeslice.home.WidgetTarget
@@ -326,6 +328,22 @@ fun LauncherRoot(
         minOf(bounds.width(), bounds.height()) / context.resources.displayMetrics.density < WIDE_LAYOUT_MIN_WIDTH.value
     }
     LaunchedEffect(folded) { EventLog.logIfChanged("posture", Tag.FOLD, "posture: ${if (folded) "folded" else "unfolded"}") }
+    val itemPositions = remember { ItemPositions() }
+    val unfold = rememberUnfoldTransition(folded, itemPositions, app.settings, view)
+    // Let the Homeslice wallpaper zoom with the drawer.
+    LaunchedEffect(Unit) {
+        var last = 0f
+        var wallpaperOn = false
+        snapshotFlow { drawer }.collect { p ->
+            if (last == 0f && p > 0f) wallpaperOn = app.settings.wallpaperZoom.value && WallpaperPlaylist.isActive(context)
+            if (wallpaperOn && (abs(p - last) > 0.02f || p == 0f || p == 1f)) {
+                sendDrawerToWallpaper(view, p)
+                last = p
+            } else if (p == 0f) {
+                last = 0f
+            }
+        }
+    }
     LaunchedEffect(editMode) { if (!editMode) editProfile = null }
 
     fun releaseWidgets(items: List<HomeItem>) {
@@ -399,8 +417,20 @@ fun LauncherRoot(
         if (delta < 0 || drawer > 0f) dragDrawerBy(delta)
     }
 
-    CompositionLocalProvider(LocalFreeArea provides freeArea, LocalActions provides actions) {
-        Box(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(
+        LocalFreeArea provides freeArea,
+        LocalActions provides actions,
+        LocalItemPositions provides itemPositions,
+        LocalUnfold provides unfold,
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onSizeChanged {
+                    itemPositions.windowW = it.width.toFloat()
+                    itemPositions.windowH = it.height.toFloat()
+                },
+        ) {
             // The inset box excludes the keyboard on purpose: the keyboard sliding in shouldn't
             // re-plan the whole layout every frame. The drawer pads for it on its own.
             Box(

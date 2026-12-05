@@ -205,6 +205,7 @@ fun HomeGrid(
                     Modifier
                         .offset(cellW * item.x, cellH * item.y)
                         .size(cellW * item.w, cellH * item.h)
+                        .unfoldItem(item.id)
                         .zIndex(if (d != null) 1000f else index.toFloat())
                         .graphicsLayer {
                             if (d != null && !d.resize) {

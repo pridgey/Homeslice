@@ -30,6 +30,7 @@ object EventLog {
         APPS,    // app list and package changes
         LAUNCH,  // apps and shortcuts launched
         NAV,     // gesture navigation and the button bar
+        WALL,    // live wallpaper
         SETTING, // debug settings toggled
         MARK,    // markers you add by hand
         ERR,     // failures and crashes
