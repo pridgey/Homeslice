@@ -273,7 +273,7 @@ class GestureNav(
         splitBusy = true
         scope.launch {
             try {
-                sideHome(keepPkg, gone.packageName)
+                sideHome(keepPkg, gone.packageName.orEmpty())
             } finally {
                 splitBusy = false
             }
