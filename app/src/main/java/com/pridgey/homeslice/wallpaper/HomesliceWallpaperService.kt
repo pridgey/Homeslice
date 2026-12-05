@@ -210,8 +210,18 @@ class HomesliceWallpaperService : WallpaperService() {
 
         // ---- render thread ----
 
-        private fun frozen(): Boolean =
-            settings.wallpaperBatterySaver.value && getSystemService(PowerManager::class.java).isPowerSaveMode
+        private var saverCheckedAt = 0L
+        private var saverOn = false
+
+        private fun frozen(): Boolean {
+            if (!settings.wallpaperBatterySaver.value) return false
+            val now = SystemClock.uptimeMillis()
+            if (now - saverCheckedAt > 3_000) {
+                saverCheckedAt = now
+                saverOn = getSystemService(PowerManager::class.java).isPowerSaveMode
+            }
+            return saverOn
+        }
 
         /** Starts showing [item], fading from what's on screen once it's ready. */
         private fun show(item: WallpaperItem) {
@@ -237,7 +247,7 @@ class HomesliceWallpaperService : WallpaperService() {
                 }
                 WallpaperKind.PHOTO -> {
                     val uri = item.uri?.let(Uri::parse) ?: return
-                    val maxPx = maxOf(core.width, core.height, 1600)
+                    val maxPx = maxOf(core.width, core.height, 2600)
                     decoder.execute {
                         val bitmap = decode(uri, maxPx)
                         gl.post {
@@ -339,7 +349,8 @@ class HomesliceWallpaperService : WallpaperService() {
                 next = null
                 nextId = Long.MIN_VALUE
             }
-            if (fading || zooming || sceneMoving || (next != null && !fadeDone)) requestFrame()
+            // A loading video asks for frames itself when they arrive, so nothing spins while it loads.
+            if (fading || zooming || sceneMoving) requestFrame()
         }
 
         private fun teardown() {
