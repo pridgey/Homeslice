@@ -72,6 +72,57 @@ object WallpaperPlaylist {
     /** Shown when the playlist is empty, so the wallpaper is never blank. */
     val DEFAULT = WallpaperItem(id = 0, kind = WallpaperKind.SCENE, scene = Scene.AURORA, palette = Palette.SYSTEM)
 
+    // ---- editing (used by settings, the library and sharing) ----
+
+    private fun save(settings: com.pridgey.homeslice.settings.LauncherSettings, list: List<WallpaperItem>, showingId: Long?) {
+        settings.wallpaperItems.set(encode(list))
+        // Keep the same wallpaper on screen if it's still there.
+        val i = list.indexOfFirst { it.id == showingId }
+        if (i >= 0) settings.wallpaperIndex.set(i) else settings.wallpaperIndex.set(settings.wallpaperIndex.value.coerceIn(0, (list.size - 1).coerceAtLeast(0)))
+    }
+
+    private fun showingId(settings: com.pridgey.homeslice.settings.LauncherSettings, list: List<WallpaperItem>): Long? =
+        list.getOrNull(settings.wallpaperIndex.value.mod(list.size.coerceAtLeast(1)))?.id
+
+    /** Adds photos and videos (by URI) or ready-made items; returns the new items. */
+    fun add(settings: com.pridgey.homeslice.settings.LauncherSettings, new: List<WallpaperItem>, showFirst: Boolean = false): List<WallpaperItem> {
+        if (new.isEmpty()) return new
+        val list = parse(settings.wallpaperItems.value)
+        var id = (list.maxOfOrNull { it.id } ?: 0L) + 1
+        val stamped = new.map { it.copy(id = id++) }
+        val showing = if (showFirst || list.isEmpty()) stamped.first().id else showingId(settings, list)
+        save(settings, list + stamped, showing)
+        if (showFirst) settings.wallpaperChangedAt.set(System.currentTimeMillis().toString())
+        com.pridgey.homeslice.log.EventLog.log(com.pridgey.homeslice.log.EventLog.Tag.WALL, "added ${stamped.size} to the playlist (now ${list.size + stamped.size})")
+        return stamped
+    }
+
+    fun addMedia(settings: com.pridgey.homeslice.settings.LauncherSettings, uris: List<android.net.Uri>, video: (android.net.Uri) -> Boolean, showFirst: Boolean = false) =
+        add(settings, uris.map { WallpaperItem(0, if (video(it)) WallpaperKind.VIDEO else WallpaperKind.PHOTO, uri = it.toString()) }, showFirst)
+
+    /** Removes items, deleting any files that were copied into Homeslice for them. */
+    fun remove(context: android.content.Context, settings: com.pridgey.homeslice.settings.LauncherSettings, ids: Set<Long>) {
+        val list = parse(settings.wallpaperItems.value)
+        val showing = showingId(settings, list)
+        list.filter { it.id in ids }.forEach { com.pridgey.homeslice.ui.MediaThumbs.deleteIfCopied(context, it.uri) }
+        save(settings, list.filterNot { it.id in ids }, showing)
+    }
+
+    /** Moves items to the start (or end) of the playlist, keeping their order. */
+    fun move(settings: com.pridgey.homeslice.settings.LauncherSettings, ids: Set<Long>, toStart: Boolean) {
+        val list = parse(settings.wallpaperItems.value)
+        val showing = showingId(settings, list)
+        val (moved, rest) = list.partition { it.id in ids }
+        save(settings, if (toStart) moved + rest else rest + moved, showing)
+    }
+
+    fun showNow(settings: com.pridgey.homeslice.settings.LauncherSettings, id: Long) {
+        val i = parse(settings.wallpaperItems.value).indexOfFirst { it.id == id }
+        if (i < 0) return
+        settings.wallpaperChangedAt.set(System.currentTimeMillis().toString())
+        settings.wallpaperIndex.set(i)
+    }
+
     /** Moves to the next wallpaper in the playlist; the wallpaper picks the change up itself. */
     fun advance(settings: com.pridgey.homeslice.settings.LauncherSettings, why: String) {
         val list = parse(settings.wallpaperItems.value)

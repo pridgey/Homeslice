@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -76,23 +78,14 @@ fun WallpaperSettings(s: LauncherSettings) {
     val items = remember(json) { WallpaperPlaylist.parse(json) }
     val showing = if (items.isEmpty()) -1 else index.mod(items.size)
 
-    fun save(list: List<WallpaperItem>) = s.wallpaperItems.set(WallpaperPlaylist.encode(list))
-    fun newId() = (items.maxOfOrNull { it.id } ?: 0L) + 1 + (System.nanoTime() and 0xFFF)
-    fun add(new: List<WallpaperItem>) {
-        if (new.isEmpty()) return
-        val wasEmpty = items.isEmpty()
-        save(items + new)
-        if (wasEmpty) s.wallpaperIndex.set(0)
-    }
-
+    var libraryOpen by remember { mutableStateOf(false) }
     val pickPhotos = rememberMediaPicker(images = true, videos = false, multiple = true) { uris ->
-        val base = newId()
-        add(uris.mapIndexed { i, uri -> WallpaperItem(base + i, WallpaperKind.PHOTO, uri = uri.toString()) })
+        WallpaperPlaylist.addMedia(s, uris, video = { false })
     }
     val pickVideo = rememberMediaPicker(images = false, videos = true, multiple = true) { uris ->
-        val base = newId()
-        add(uris.mapIndexed { i, uri -> WallpaperItem(base + i, WallpaperKind.VIDEO, uri = uri.toString()) })
+        WallpaperPlaylist.addMedia(s, uris, video = { true })
     }
+    if (libraryOpen) WallpaperLibrary(s, onClose = { libraryOpen = false })
 
     val mode by s.wallpaperMode.state.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -109,36 +102,18 @@ fun WallpaperSettings(s: LauncherSettings) {
     if (mode == "OFF") return
 
     // ---- Playlist ----
-    Text(
-        if (items.isEmpty()) "Nothing added yet, so an animated scene in your colours plays." else "${items.size} in the playlist. Tap one to show it now.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    items.forEachIndexed { i, item ->
-        PlaylistRow(
-            item = item,
-            showing = i == showing,
-            onShow = {
-                s.wallpaperChangedAt.set(System.currentTimeMillis().toString())
-                s.wallpaperIndex.set(i)
-            },
-            onUp = if (i > 0) ({ save(items.toMutableList().apply { add(i - 1, removeAt(i)) }) }) else null,
-            onDown = if (i < items.lastIndex) ({ save(items.toMutableList().apply { add(i + 1, removeAt(i)) }) }) else null,
-            onRemove = {
-                MediaThumbs.deleteIfCopied(context, item.uri)
-                save(items.filterIndexed { j, _ -> j != i })
-                if (i < showing) s.wallpaperIndex.set(showing - 1)
-            },
-        )
-    }
+    PlaylistSummary(items, showing, onOpen = { libraryOpen = true })
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FilledTonalButton(onClick = { libraryOpen = true }) { Text(if (items.isEmpty()) "Open library" else "Manage all ${items.size}") }
         OutlinedButton(onClick = pickPhotos) { Text("+ Photos") }
         OutlinedButton(onClick = pickVideo) { Text("+ Videos") }
-        if (items.size > 1) {
-            OutlinedButton(onClick = { WallpaperPlaylist.advance(s, "settings") }) { Text("Next now") }
-        }
+        if (items.size > 1) OutlinedButton(onClick = { WallpaperPlaylist.advance(s, "settings") }) { Text("Next now") }
     }
-    SceneAdder { scene, palette -> add(listOf(WallpaperItem(newId(), WallpaperKind.SCENE, scene = scene, palette = palette))) }
+    Text(
+        "Tip: share photos or videos to Homeslice from Google Photos (or any app) to add them here.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 
     // ---- Changing ----
     Label2("Change wallpaper")
@@ -177,64 +152,49 @@ fun UnfoldAnimationSettings(s: LauncherSettings) {
     }
 }
 
-private fun keep(context: android.content.Context, uri: Uri) {
-    runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-}
-
+/** A strip of the playlist in settings: counts and a few thumbnails, starting with what's showing. */
 @Composable
-private fun PlaylistRow(
-    item: WallpaperItem,
-    showing: Boolean,
-    onShow: () -> Unit,
-    onUp: (() -> Unit)?,
-    onDown: (() -> Unit)?,
-    onRemove: () -> Unit,
-) {
-    val context = LocalContext.current
-    val thumb by produceState<ImageBitmap?>(null, item.uri) {
-        value = item.uri?.let { uri ->
-            withContext(Dispatchers.IO) {
-                MediaThumbs.load(context, Uri.parse(uri), 240)
-            }
-        }
+private fun PlaylistSummary(items: List<WallpaperItem>, showing: Int, onOpen: () -> Unit) {
+    if (items.isEmpty()) {
+        Text("Nothing added yet, so an animated scene in your colours plays.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .background(if (showing) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .clickable(onClick = onShow)
-            .padding(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(56.dp)
-                .clip(MaterialTheme.shapes.small)
-                .background(swatch(item)),
-            contentAlignment = Alignment.Center,
-        ) {
-            thumb?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-            if (item.kind == WallpaperKind.VIDEO) Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White)
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(item.title, style = MaterialTheme.typography.bodyLarge)
-            if (showing) Text("Showing now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            if (item.uri != null && thumb == null) {
-                Text("Can't read this file", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    val photos = items.count { it.kind == WallpaperKind.PHOTO }
+    val videos = items.count { it.kind == WallpaperKind.VIDEO }
+    val scenes = items.count { it.kind == WallpaperKind.SCENE }
+    Text(
+        listOfNotNull("$photos photo${if (photos == 1) "" else "s"}".takeIf { photos > 0 }, "$videos video${if (videos == 1) "" else "s"}".takeIf { videos > 0 }, "$scenes scene${if (scenes == 1) "" else "s"}".takeIf { scenes > 0 })
+            .joinToString(" · "),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    val strip = (listOfNotNull(items.getOrNull(showing)) + items.filterIndexed { i, _ -> i != showing }).take(6)
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClick = onOpen), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        strip.forEachIndexed { i, item ->
+            Box(Modifier.weight(1f).aspectRatio(1f)) {
+                LibraryThumb(item, Modifier.fillMaxSize().clip(MaterialTheme.shapes.small))
+                if (i == 0) {
+                    Text(
+                        "Now", style = MaterialTheme.typography.labelSmall, color = Color.White,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(3.dp).background(Color.Black.copy(alpha = 0.55f), MaterialTheme.shapes.extraSmall).padding(horizontal = 4.dp),
+                    )
+                }
+                if (i == strip.lastIndex && items.size > strip.size) {
+                    Box(Modifier.fillMaxSize().clip(MaterialTheme.shapes.small).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+                        Text("+${items.size - strip.size + 1}", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
             }
         }
-        IconButton(onClick = { onUp?.invoke() }, enabled = onUp != null) { Icon(Icons.Filled.KeyboardArrowUp, "Move up") }
-        IconButton(onClick = { onDown?.invoke() }, enabled = onDown != null) { Icon(Icons.Filled.KeyboardArrowDown, "Move down") }
-        IconButton(onClick = onRemove) { Icon(Icons.Filled.Close, "Remove") }
+        repeat(6 - strip.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
 /** Pick a scene and colours, then add it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SceneAdder(onAdd: (Scene, Palette) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+internal fun SceneAdder(startOpen: Boolean = false, onCancel: () -> Unit = {}, onAdd: (Scene, Palette) -> Unit) {
+    var open by remember { mutableStateOf(startOpen) }
     var scene by remember { mutableStateOf(Scene.AURORA) }
     var palette by remember { mutableStateOf(Palette.SYSTEM) }
     if (!open) {
@@ -263,18 +223,21 @@ private fun SceneAdder(onAdd: (Scene, Palette) -> Unit) {
                     onAdd(scene, palette)
                     open = false
                 }) { Text("Add") }
-                OutlinedButton(onClick = { open = false }) { Text("Cancel") }
+                OutlinedButton(onClick = {
+                    open = false
+                    onCancel()
+                }) { Text("Cancel") }
             }
         }
     }
 }
 
 @Composable
-private fun swatch(item: WallpaperItem): Brush =
+internal fun swatch(item: WallpaperItem): Brush =
     if (item.kind == WallpaperKind.SCENE) paletteBrush(item.palette) else Brush.linearGradient(listOf(Color.DarkGray, Color.Black))
 
 @Composable
-private fun paletteBrush(p: Palette): Brush {
+internal fun paletteBrush(p: Palette): Brush {
     val context = LocalContext.current
     val colors = if (p == Palette.SYSTEM) {
         listOf(

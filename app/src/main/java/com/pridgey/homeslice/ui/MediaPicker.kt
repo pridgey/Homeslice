@@ -381,7 +381,7 @@ private fun queryMedia(context: Context, images: Boolean, videos: Boolean): List
 }
 
 /** Copies a file picked from another app into Homeslice, so access doesn't expire. */
-private fun copyIn(context: Context, uri: Uri): Uri? = runCatching {
+internal fun copyIn(context: Context, uri: Uri): Uri? = runCatching {
     val resolver = context.contentResolver
     val type = resolver.getType(uri)
     val ext = type?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) } ?: "bin"

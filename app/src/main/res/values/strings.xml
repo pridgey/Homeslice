@@ -4,4 +4,5 @@
     <string name="occlusion_service_label">Homeslice window tracking</string>
     <string name="occlusion_service_description">Lets Homeslice see where other app windows sit on screen, so it can move its home screen and app drawer into the space they leave free. It reads window positions and app package names only, not what is inside the windows. Everything stays on this phone.</string>
     <string name="picker_label">Homeslice photos</string>
+    <string name="share_label">Homeslice wallpaper</string>
 </resources>

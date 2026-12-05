@@ -59,6 +59,22 @@
             </intent-filter>
         </activity>
 
+        <!-- "Share to Homeslice": adds shared photos and videos to the wallpaper playlist. -->
+        <activity
+            android:name=".ShareActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/share_label"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Homeslice.Picker">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
         <!-- Homeslice's photo/video picker, offered to other apps that ask to pick a file. -->
         <activity
             android:name=".PickerActivity"
