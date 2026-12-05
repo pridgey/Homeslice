@@ -81,6 +81,33 @@ object EventLog {
         writer.execute { runCatching { file.appendText(entry.format() + "\n") } }
     }
 
+    /**
+     * Copies this session's log into Downloads/Homeslice (no permission needed on Android 10+).
+     * Runs on the writer thread so every line logged before the tap is included.
+     */
+    fun saveToDownloads(context: Context, onDone: (String?) -> Unit) {
+        val file = sessionFile ?: return onDone(null)
+        log(Tag.LIFE, "saving ${file.name} to Downloads")
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        writer.execute {
+            val saved = runCatching {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "homeslice-${file.name}")
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/Homeslice")
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("couldn't create the file")
+                resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                    ?: error("couldn't open the file")
+                "Download/Homeslice/homeslice-${file.name}"
+            }
+            saved.exceptionOrNull()?.let { record(Tag.ERR, "saving log failed: $it") }
+            main.post { onDone(saved.getOrNull()) }
+        }
+    }
+
     /** True when [value] differs from the last value seen under [key]. */
     fun changed(key: String, value: String): Boolean = lastByKey.put(key, value) != value
 

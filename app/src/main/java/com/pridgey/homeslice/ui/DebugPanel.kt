@@ -187,9 +187,20 @@ private fun DebugControls(
         }
 
         HorizontalDivider()
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onShowLog) { Text("View log") }
-            OutlinedButton(onClick = onExportLog) { Text("Export log") }
+            OutlinedButton(onClick = onExportLog) { Text("Share log") }
+            val context = LocalContext.current
+            OutlinedButton(onClick = {
+                EventLog.saveToDownloads(context) { path ->
+                    android.widget.Toast.makeText(
+                        context,
+                        if (path != null) "Saved to $path" else "Couldn't save the log",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }) { Text("Save to Downloads") }
         }
         Text(
             "Log file: ${EventLog.sessionFile?.name ?: "none"} (last 10 sessions are kept)",
