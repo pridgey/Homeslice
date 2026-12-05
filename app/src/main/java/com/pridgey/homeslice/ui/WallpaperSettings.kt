@@ -104,6 +104,24 @@ fun WallpaperSettings(s: LauncherSettings) {
 
     val mode by s.wallpaperMode.state.collectAsStateWithLifecycle()
     var pickerMissing by remember { mutableStateOf(false) }
+    // HyperOS opens the picker and closes it again at once when it won't allow other apps'
+    // live wallpapers; notice coming straight back.
+    val openedAt = remember { longArrayOf(0L) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && openedAt[0] != 0L) {
+                val away = android.os.SystemClock.uptimeMillis() - openedAt[0]
+                openedAt[0] = 0L
+                if (away < 1_500 && !WallpaperPlaylist.isActive(context)) {
+                    pickerMissing = true
+                    com.pridgey.homeslice.log.EventLog.log(com.pridgey.homeslice.log.EventLog.Tag.WALL, "the system closed the wallpaper picker after ${away} ms; it won't allow it")
+                }
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     Label2("Where it plays")
     Chips(listOf("LAUNCHER" to "Behind Homeslice", "SYSTEM" to "As the phone's wallpaper"), mode) { s.wallpaperMode.set(it) }
     Text(
@@ -121,7 +139,7 @@ fun WallpaperSettings(s: LauncherSettings) {
                 Text("Turn on the Homeslice wallpaper", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                 Text(
                     if (pickerMissing) {
-                        "This phone has no screen for choosing live wallpapers from other apps. Use \u201cBehind Homeslice\u201d instead, or install Google\u2019s Wallpapers app and try again."
+                        "HyperOS won't let other apps set a live wallpaper here. Use \u201cBehind Homeslice\u201d instead."
                     } else {
                         "The system shows a preview; set it for the home screen (or home and lock screen)."
                     },
@@ -129,7 +147,11 @@ fun WallpaperSettings(s: LauncherSettings) {
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { pickerMissing = !WallpaperPlaylist.openPicker(context) }) { Text("Set as wallpaper") }
+                    FilledTonalButton(onClick = {
+                        openedAt[0] = android.os.SystemClock.uptimeMillis()
+                        pickerMissing = !WallpaperPlaylist.openPicker(context)
+                        if (pickerMissing) openedAt[0] = 0L
+                    }) { Text("Set as wallpaper") }
                     if (pickerMissing) OutlinedButton(onClick = { s.wallpaperMode.set("LAUNCHER") }) { Text("Use Behind Homeslice") }
                 }
             }

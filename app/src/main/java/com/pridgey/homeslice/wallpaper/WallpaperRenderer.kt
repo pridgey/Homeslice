@@ -61,6 +61,7 @@ class GlCore {
         surface = EGL14.eglCreateWindowSurface(display, config, window, intArrayOf(EGL14.EGL_NONE), 0)
         if (surface == EGL14.EGL_NO_SURFACE) return fail("eglCreateWindowSurface")
         if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return fail("eglMakeCurrent")
+        EventLog.log(Tag.WALL, "GL ready (EGL ${version[0]}.${version[1]})")
         return true
     }
 
@@ -275,6 +276,7 @@ class VideoLayer(context: Context, uri: Uri, handler: Handler, private val onFra
             }
             player.setOnPreparedListener {
                 prepared = true
+                EventLog.log(Tag.WALL, "video ready: ${player.videoWidth}x${player.videoHeight}, ${player.duration / 1000}s")
                 if (wantPlaying) start()
             }
             player.setOnErrorListener { _, what, extra ->
@@ -306,6 +308,7 @@ class VideoLayer(context: Context, uri: Uri, handler: Handler, private val onFra
             runCatching {
                 surfaceTexture.updateTexImage()
                 surfaceTexture.getTransformMatrix(stMatrix)
+                if (!firstFrame) EventLog.log(Tag.WALL, "video: first frame on screen")
                 firstFrame = true
             }
         }

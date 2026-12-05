@@ -62,6 +62,7 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
     private var visible = false
     private var frameScheduled = false
     private var lastFrame = 0L
+    private var frames = 0L
     private val t0 = SystemClock.uptimeMillis()
     private val ease = DecelerateInterpolator(2f)
     private var choreographer: Choreographer? = null
@@ -335,6 +336,11 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
             fadeDone = p >= 1f
         }
         core.swap()
+        frames++
+        if (frames == 1L) {
+            val err = android.opengl.GLES20.glGetError()
+            EventLog.log(Tag.WALL, "first frame drawn ${core.width}x${core.height}" + if (err != 0) " (GL error 0x${Integer.toHexString(err)})" else "")
+        }
         if (fadeDone) {
             current?.release()
             current = next
