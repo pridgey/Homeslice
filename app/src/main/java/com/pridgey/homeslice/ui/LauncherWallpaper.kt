@@ -1,8 +1,7 @@
 package com.pridgey.homeslice.ui
 
-import android.graphics.SurfaceTexture
-import android.view.Surface
-import android.view.TextureView
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -54,32 +53,15 @@ fun LauncherWallpaperSurface(modifier: Modifier = Modifier) {
     }
     AndroidView(
         factory = { ctx ->
-            // A TextureView is drawn as part of Homeslice's own window, so it always shows,
-            // unlike a SurfaceView which sits in a separate layer behind the window.
-            TextureView(ctx).apply {
-                isOpaque = true
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    private var surface: Surface? = null
-
-                    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                        val s = Surface(texture).also { surface = it }
-                        EventLog.log(EventLog.Tag.WALL, "in-launcher surface ready ${width}x$height")
-                        player.surfaceCreated(s)
-                        player.surfaceChanged(width, height)
+            SurfaceView(ctx).apply {
+                holder.addCallback(object : SurfaceHolder.Callback {
+                    override fun surfaceCreated(holder: SurfaceHolder) {
+                        EventLog.log(EventLog.Tag.WALL, "in-launcher surface ready")
+                        player.surfaceCreated(holder.surface)
                     }
-
-                    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) =
-                        player.surfaceChanged(width, height)
-
-                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-                        player.surfaceDestroyed()
-                        surface?.release()
-                        surface = null
-                        return true
-                    }
-
-                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
-                }
+                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = player.surfaceChanged(width, height)
+                    override fun surfaceDestroyed(holder: SurfaceHolder) = player.surfaceDestroyed()
+                })
             }
         },
         modifier = modifier.fillMaxSize(),
