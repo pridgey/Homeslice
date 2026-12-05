@@ -59,6 +59,28 @@
             </intent-filter>
         </activity>
 
+        <!-- Homeslice's photo/video picker, offered to other apps that ask to pick a file. -->
+        <activity
+            android:name=".PickerActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/picker_label"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Homeslice.Picker">
+            <intent-filter android:label="@string/picker_label">
+                <action android:name="android.intent.action.GET_CONTENT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.OPENABLE" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/picker_label">
+                <action android:name="android.intent.action.PICK" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
         <service
             android:name=".occlusion.OcclusionService"
             android:exported="true"

@@ -130,10 +130,12 @@ private fun permissionsToAsk(): Array<String> = when {
 }
 
 @Composable
-private fun MediaPickerDialog(
+internal fun MediaPickerDialog(
     images: Boolean,
     videos: Boolean,
     multiple: Boolean,
+    /** Off when another app opened Homeslice as its picker (it can't receive our private copies). */
+    showOtherApps: Boolean = true,
     onPicked: (List<Uri>) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -184,7 +186,7 @@ private fun MediaPickerDialog(
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = {
+                    if (showOtherApps) TextButton(onClick = {
                         val mimes = listOfNotNull("image/*".takeIf { images }, "video/*".takeIf { videos }).toTypedArray()
                         val intent = Intent(Intent.ACTION_GET_CONTENT)
                             .setType(if (mimes.size == 1) mimes[0] else "*/*")
