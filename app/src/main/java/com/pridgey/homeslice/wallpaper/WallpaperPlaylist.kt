@@ -1,9 +1,5 @@
 package com.pridgey.homeslice.wallpaper
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.app.WallpaperManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -76,39 +72,6 @@ object WallpaperPlaylist {
     /** Shown when the playlist is empty, so the wallpaper is never blank. */
     val DEFAULT = WallpaperItem(id = 0, kind = WallpaperKind.SCENE, scene = Scene.AURORA, palette = Palette.SYSTEM)
 
-    fun component(context: Context) = ComponentName(context, HomesliceWallpaperService::class.java)
-
-    /** Whether Homeslice's live wallpaper is the one the phone is using. */
-    fun isActive(context: Context): Boolean =
-        runCatching { WallpaperManager.getInstance(context).wallpaperInfo?.component == component(context) }.getOrDefault(false)
-
-    /**
-     * Opens whatever screen this phone has for setting a live wallpaper, trying the direct
-     * preview first, then the live wallpaper list. Returns false if there's none (HyperOS
-     * often ships without them).
-     */
-    fun openPicker(context: Context): Boolean {
-        val attempts = listOf(
-            "live wallpaper preview" to chooserIntent(context),
-            "live wallpaper list" to Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        for ((name, intent) in attempts) {
-            val ok = runCatching { context.startActivity(intent) }
-            com.pridgey.homeslice.log.EventLog.log(
-                com.pridgey.homeslice.log.EventLog.Tag.WALL,
-                "open $name: ${if (ok.isSuccess) "opened" else ok.exceptionOrNull()?.javaClass?.simpleName}",
-            )
-            if (ok.isSuccess) return true
-        }
-        return false
-    }
-
-    /** Opens the system screen that previews and sets Homeslice's live wallpaper. */
-    fun chooserIntent(context: Context): Intent =
-        Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-            .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component(context))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
     /** Moves to the next wallpaper in the playlist; the wallpaper picks the change up itself. */
     fun advance(settings: com.pridgey.homeslice.settings.LauncherSettings, why: String) {
         val list = parse(settings.wallpaperItems.value)
@@ -123,7 +86,7 @@ object WallpaperPlaylist {
         settings.wallpaperIndex.set(next)
     }
 
-    /** Commands the launcher sends the wallpaper (WallpaperManager.sendWallpaperCommand). */
+    /** Commands the launcher sends the wallpaper player. */
     const val CMD_FOLD = "com.pridgey.homeslice.FOLD"      // z = 1 unfolded, 0 folded
     const val CMD_DRAWER = "com.pridgey.homeslice.DRAWER"  // x = drawer progress 0..1
     const val CMD_NEXT = "com.pridgey.homeslice.NEXT"      // show the next wallpaper now

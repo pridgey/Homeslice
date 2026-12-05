@@ -112,7 +112,7 @@ class LauncherSettings(context: Context) {
     val splitSideHome = bool("split_side_home", true)
 
     // Wallpaper (Homeslice live wallpaper)
-    /** LAUNCHER = drawn inside Homeslice behind home; SYSTEM = set as the phone's live wallpaper. */
+    /** OFF = the phone's own wallpaper shows; anything else = Homeslice plays its wallpaper behind home. */
     val wallpaperMode = string("wallpaper_mode", "LAUNCHER")
     val wallpaperItems = string("wallpaper_items", "[]")
     val wallpaperIndex = int("wallpaper_index", 0)

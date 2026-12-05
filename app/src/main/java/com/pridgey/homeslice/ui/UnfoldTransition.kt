@@ -1,6 +1,5 @@
 package com.pridgey.homeslice.ui
 
-import android.app.WallpaperManager
 import android.os.Bundle
 import android.view.View
 import androidx.compose.animation.core.Animatable
@@ -143,11 +142,6 @@ fun rememberUnfoldTransition(folded: Boolean, positions: ItemPositions, settings
         EventLog.log(EventLog.Tag.LAYOUT, "unfold animation: ${if (t.unfolding) "unfolding" else "folding"}, ${t.durationMs} ms")
         val extras = Bundle().apply { putLong("duration", t.durationMs + 200L) }
         InLauncherWallpaper.player?.command(WallpaperPlaylist.CMD_FOLD, 0, if (t.unfolding) 1 else 0, extras)
-        runCatching {
-            WallpaperManager.getInstance(view.context).sendWallpaperCommand(
-                view.windowToken, WallpaperPlaylist.CMD_FOLD, 0, 0, if (t.unfolding) 1 else 0, extras,
-            )
-        }
         delay(60) // let the new screen draw its first frame
         t.progress.animateTo(1f, androidx.compose.animation.core.tween(t.durationMs, easing = androidx.compose.animation.core.LinearEasing))
     }
@@ -155,13 +149,6 @@ fun rememberUnfoldTransition(folded: Boolean, positions: ItemPositions, settings
 }
 
 /** Tells the Homeslice wallpaper how far the app drawer is open, so it can zoom with it. */
-fun sendDrawerToWallpaper(view: View, progress: Float) {
+fun sendDrawerToWallpaper(progress: Float) {
     InLauncherWallpaper.player?.command(WallpaperPlaylist.CMD_DRAWER, (progress * 1000).toInt(), 0, Bundle().apply { putFloat("progress", progress) })
-    if (InLauncherWallpaper.player != null) return
-    runCatching {
-        WallpaperManager.getInstance(view.context).sendWallpaperCommand(
-            view.windowToken, WallpaperPlaylist.CMD_DRAWER, (progress * 1000).toInt(), 0, 0,
-            Bundle().apply { putFloat("progress", progress) },
-        )
-    }
 }

@@ -71,13 +71,6 @@ import kotlin.math.roundToInt
 @Composable
 fun WallpaperSettings(s: LauncherSettings) {
     val context = LocalContext.current
-    var active by remember { mutableStateOf(WallpaperPlaylist.isActive(context)) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            active = WallpaperPlaylist.isActive(context)
-            delay(2_000)
-        }
-    }
     val json by s.wallpaperItems.state.collectAsStateWithLifecycle()
     val index by s.wallpaperIndex.state.collectAsStateWithLifecycle()
     val items = remember(json) { WallpaperPlaylist.parse(json) }
@@ -103,60 +96,18 @@ fun WallpaperSettings(s: LauncherSettings) {
     }
 
     val mode by s.wallpaperMode.state.collectAsStateWithLifecycle()
-    var pickerMissing by remember { mutableStateOf(false) }
-    // HyperOS opens the picker and closes it again at once when it won't allow other apps'
-    // live wallpapers; notice coming straight back.
-    val openedAt = remember { longArrayOf(0L) }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && openedAt[0] != 0L) {
-                val away = android.os.SystemClock.uptimeMillis() - openedAt[0]
-                openedAt[0] = 0L
-                if (away < 1_500 && !WallpaperPlaylist.isActive(context)) {
-                    pickerMissing = true
-                    com.pridgey.homeslice.log.EventLog.log(com.pridgey.homeslice.log.EventLog.Tag.WALL, "the system closed the wallpaper picker after ${away} ms; it won't allow it")
-                }
-            }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Play behind Homeslice", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Your photos, videos and scenes behind the home screen and drawer. Off shows the phone's own wallpaper.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        Switch(checked = mode != "OFF", onCheckedChange = { s.wallpaperMode.set(if (it) "LAUNCHER" else "OFF") })
     }
-    Label2("Where it plays")
-    Chips(listOf("LAUNCHER" to "Behind Homeslice", "SYSTEM" to "As the phone's wallpaper"), mode) { s.wallpaperMode.set(it) }
-    Text(
-        if (mode == "LAUNCHER") {
-            "Drawn by Homeslice behind your home screen. Works on any phone; your lock screen keeps its own wallpaper."
-        } else {
-            "Set as a system live wallpaper, so it can also show on the lock screen (if HyperOS allows it)."
-        },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    if (mode == "SYSTEM" && !active) {
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Turn on the Homeslice wallpaper", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                Text(
-                    if (pickerMissing) {
-                        "HyperOS won't let other apps set a live wallpaper here. Use \u201cBehind Homeslice\u201d instead."
-                    } else {
-                        "The system shows a preview; set it for the home screen (or home and lock screen)."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = {
-                        openedAt[0] = android.os.SystemClock.uptimeMillis()
-                        pickerMissing = !WallpaperPlaylist.openPicker(context)
-                        if (pickerMissing) openedAt[0] = 0L
-                    }) { Text("Set as wallpaper") }
-                    if (pickerMissing) OutlinedButton(onClick = { s.wallpaperMode.set("LAUNCHER") }) { Text("Use Behind Homeslice") }
-                }
-            }
-        }
-    }
+    if (mode == "OFF") return
 
     // ---- Playlist ----
     Text(
