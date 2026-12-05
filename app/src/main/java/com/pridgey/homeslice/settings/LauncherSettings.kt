@@ -111,6 +111,26 @@ class LauncherSettings(context: Context) {
     /** In a side-by-side split, swiping up on one side sends only that side home. */
     val splitSideHome = bool("split_side_home", true)
 
+    // Wallpaper (Homeslice live wallpaper)
+    val wallpaperItems = string("wallpaper_items", "[]")
+    val wallpaperIndex = int("wallpaper_index", 0)
+    /** Minutes between changes; 0 = never on a timer. */
+    val wallpaperRotateMin = int("wallpaper_rotate_min", 0)
+    val wallpaperRotateScreenOn = bool("wallpaper_rotate_screen_on", false)
+    val wallpaperRotateFold = bool("wallpaper_rotate_fold", false)
+    val wallpaperShuffle = bool("wallpaper_shuffle", false)
+    val wallpaperFadeMs = int("wallpaper_fade_ms", 1200)
+    val wallpaperDim = float("wallpaper_dim", 0f)
+    val wallpaperBatterySaver = bool("wallpaper_battery_saver", true)
+    val wallpaperFps = int("wallpaper_fps", 30)
+    val wallpaperZoom = bool("wallpaper_zoom", true)
+    /** When the wallpaper last changed (epoch ms, as text). */
+    val wallpaperChangedAt = string("wallpaper_changed_at", "0")
+
+    // Unfold animation
+    val unfoldAnimation = string("unfold_animation", "BLOOM") // BLOOM | OFF
+    val unfoldSpeed = string("unfold_speed", "NORMAL")       // FAST | NORMAL | SLOW
+
     // ---- App drawer ----
     val hiddenApps = stringSet("hidden_apps")
     val hiddenInSearch = bool("hidden_in_search", true)
