@@ -82,6 +82,27 @@ object WallpaperPlaylist {
     fun isActive(context: Context): Boolean =
         runCatching { WallpaperManager.getInstance(context).wallpaperInfo?.component == component(context) }.getOrDefault(false)
 
+    /**
+     * Opens whatever screen this phone has for setting a live wallpaper, trying the direct
+     * preview first, then the live wallpaper list. Returns false if there's none (HyperOS
+     * often ships without them).
+     */
+    fun openPicker(context: Context): Boolean {
+        val attempts = listOf(
+            "live wallpaper preview" to chooserIntent(context),
+            "live wallpaper list" to Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        for ((name, intent) in attempts) {
+            val ok = runCatching { context.startActivity(intent) }
+            com.pridgey.homeslice.log.EventLog.log(
+                com.pridgey.homeslice.log.EventLog.Tag.WALL,
+                "open $name: ${if (ok.isSuccess) "opened" else ok.exceptionOrNull()?.javaClass?.simpleName}",
+            )
+            if (ok.isSuccess) return true
+        }
+        return false
+    }
+
     /** Opens the system screen that previews and sets Homeslice's live wallpaper. */
     fun chooserIntent(context: Context): Intent =
         Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)

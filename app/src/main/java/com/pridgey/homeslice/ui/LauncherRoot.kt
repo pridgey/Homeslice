@@ -335,7 +335,10 @@ fun LauncherRoot(
         var last = 0f
         var wallpaperOn = false
         snapshotFlow { drawer }.collect { p ->
-            if (last == 0f && p > 0f) wallpaperOn = app.settings.wallpaperZoom.value && WallpaperPlaylist.isActive(context)
+            if (last == 0f && p > 0f) {
+                wallpaperOn = app.settings.wallpaperZoom.value &&
+                    (InLauncherWallpaper.player != null || WallpaperPlaylist.isActive(context))
+            }
             if (wallpaperOn && (abs(p - last) > 0.02f || p == 0f || p == 1f)) {
                 sendDrawerToWallpaper(view, p)
                 last = p
@@ -431,6 +434,8 @@ fun LauncherRoot(
                     itemPositions.windowH = it.height.toFloat()
                 },
         ) {
+            val wallpaperMode by app.settings.wallpaperMode.state.collectAsStateWithLifecycle()
+            if (wallpaperMode == "LAUNCHER") LauncherWallpaperSurface()
             // The inset box excludes the keyboard on purpose: the keyboard sliding in shouldn't
             // re-plan the whole layout every frame. The drawer pads for it on its own.
             Box(

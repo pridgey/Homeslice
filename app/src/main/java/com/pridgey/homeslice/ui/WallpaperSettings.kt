@@ -102,20 +102,36 @@ fun WallpaperSettings(s: LauncherSettings) {
         }
     }
 
-    if (!active) {
+    val mode by s.wallpaperMode.state.collectAsStateWithLifecycle()
+    var pickerMissing by remember { mutableStateOf(false) }
+    Label2("Where it plays")
+    Chips(listOf("LAUNCHER" to "Behind Homeslice", "SYSTEM" to "As the phone's wallpaper"), mode) { s.wallpaperMode.set(it) }
+    Text(
+        if (mode == "LAUNCHER") {
+            "Drawn by Homeslice behind your home screen. Works on any phone; your lock screen keeps its own wallpaper."
+        } else {
+            "Set as a system live wallpaper, so it can also show on the lock screen (if HyperOS allows it)."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (mode == "SYSTEM" && !active) {
         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Turn on the Homeslice wallpaper", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                 Text(
-                    "It plays your photos, videos and animated scenes behind the home screen. The system shows a preview; choose to set it for the home screen (or both).",
+                    if (pickerMissing) {
+                        "This phone has no screen for choosing live wallpapers from other apps. Use \u201cBehind Homeslice\u201d instead, or install Google\u2019s Wallpapers app and try again."
+                    } else {
+                        "The system shows a preview; set it for the home screen (or home and lock screen)."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
-                FilledTonalButton(onClick = {
-                    runCatching { context.startActivity(WallpaperPlaylist.chooserIntent(context)) }.onFailure {
-                        context.startActivity(Intent(android.app.WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }
-                }) { Text("Set as wallpaper") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { pickerMissing = !WallpaperPlaylist.openPicker(context) }) { Text("Set as wallpaper") }
+                    if (pickerMissing) OutlinedButton(onClick = { s.wallpaperMode.set("LAUNCHER") }) { Text("Use Behind Homeslice") }
+                }
             }
         }
     }
