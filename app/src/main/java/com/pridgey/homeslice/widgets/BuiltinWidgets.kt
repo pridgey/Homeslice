@@ -502,15 +502,10 @@ private fun PhotoWidget(o: Map<String, String>, onOptions: ((Map<String, String>
 /** Opens the system photo picker and saves the choice (with lasting read access) to options. */
 @Composable
 fun rememberPhotoPicker(onOptions: ((Map<String, String>) -> Map<String, String>) -> Unit): () -> Unit {
-    val context = LocalContext.current
     val update by rememberUpdatedState(onOptions)
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            update { it + (Opt.URI to uri.toString()) }
-        }
+    return com.pridgey.homeslice.ui.rememberMediaPicker(images = true, videos = false, multiple = false) { uris ->
+        update { it + (Opt.URI to uris.first().toString()) }
     }
-    return { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
 
 private suspend fun loadImage(context: Context, uri: Uri, maxPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {

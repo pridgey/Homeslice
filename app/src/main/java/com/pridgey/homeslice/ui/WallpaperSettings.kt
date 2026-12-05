@@ -85,14 +85,13 @@ fun WallpaperSettings(s: LauncherSettings) {
         if (wasEmpty) s.wallpaperIndex.set(0)
     }
 
-    val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
-        add(uris.mapIndexed { i, uri -> keep(context, uri); WallpaperItem(newId() + i, WallpaperKind.PHOTO, uri = uri.toString()) })
+    val pickPhotos = rememberMediaPicker(images = true, videos = false, multiple = true) { uris ->
+        val base = newId()
+        add(uris.mapIndexed { i, uri -> WallpaperItem(base + i, WallpaperKind.PHOTO, uri = uri.toString()) })
     }
-    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            keep(context, uri)
-            add(listOf(WallpaperItem(newId(), WallpaperKind.VIDEO, uri = uri.toString())))
-        }
+    val pickVideo = rememberMediaPicker(images = false, videos = true, multiple = true) { uris ->
+        val base = newId()
+        add(uris.mapIndexed { i, uri -> WallpaperItem(base + i, WallpaperKind.VIDEO, uri = uri.toString()) })
     }
 
     val mode by s.wallpaperMode.state.collectAsStateWithLifecycle()
@@ -126,14 +125,15 @@ fun WallpaperSettings(s: LauncherSettings) {
             onUp = if (i > 0) ({ save(items.toMutableList().apply { add(i - 1, removeAt(i)) }) }) else null,
             onDown = if (i < items.lastIndex) ({ save(items.toMutableList().apply { add(i + 1, removeAt(i)) }) }) else null,
             onRemove = {
+                MediaThumbs.deleteIfCopied(context, item.uri)
                 save(items.filterIndexed { j, _ -> j != i })
                 if (i < showing) s.wallpaperIndex.set(showing - 1)
             },
         )
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(onClick = { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("+ Photos") }
-        OutlinedButton(onClick = { pickVideo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }) { Text("+ Video") }
+        OutlinedButton(onClick = pickPhotos) { Text("+ Photos") }
+        OutlinedButton(onClick = pickVideo) { Text("+ Videos") }
         if (items.size > 1) {
             OutlinedButton(onClick = { WallpaperPlaylist.advance(s, "settings") }) { Text("Next now") }
         }
@@ -194,7 +194,7 @@ private fun PlaylistRow(
     val thumb by produceState<ImageBitmap?>(null, item.uri) {
         value = item.uri?.let { uri ->
             withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.loadThumbnail(Uri.parse(uri), Size(240, 240), null).asImageBitmap() }.getOrNull()
+                MediaThumbs.load(context, Uri.parse(uri), 240)
             }
         }
     }
