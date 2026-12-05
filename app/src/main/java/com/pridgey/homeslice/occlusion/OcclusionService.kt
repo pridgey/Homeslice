@@ -41,6 +41,7 @@ class OcclusionService : AccessibilityService() {
             (application as LauncherApp).settings,
             recentApps = { recentApps.toList() },
             currentApp = { currentForeground },
+            homePackages = { homePackages() },
         ).also { it.start() }
         OcclusionState._serviceConnected.value = true
         EventLog.log(Tag.A11Y, "service connected")

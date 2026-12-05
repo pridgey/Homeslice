@@ -108,6 +108,8 @@ class LauncherSettings(context: Context) {
     val keepServiceOn = bool("keep_service_on", true)
     /** Set when a quick switch was silently ignored (HyperOS background-start permission). */
     val quickSwitchBlocked = bool("quick_switch_blocked", false)
+    /** In a side-by-side split, swiping up on one side sends only that side home. */
+    val splitSideHome = bool("split_side_home", true)
 
     // ---- App drawer ----
     val hiddenApps = stringSet("hidden_apps")

@@ -145,6 +145,11 @@ fun GestureSettings(s: LauncherSettings) {
                 }) { Text("Open Homeslice app info") }
             }
         }
+        Toggle(
+            "Home for one side of split screen",
+            "Experimental: swipe up under one app to send just that side home. The other app may move to the other side.",
+            s.splitSideHome,
+        )
         Toggle("Show the handle", null, s.gestureHandle)
         Toggle("Vibrate on gestures", null, s.gestureHaptics)
         Text("Back from", style = MaterialTheme.typography.bodyLarge)

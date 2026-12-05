@@ -28,6 +28,12 @@ import android.view.WindowManager
 import com.pridgey.homeslice.log.EventLog
 import com.pridgey.homeslice.log.EventLog.Tag
 import com.pridgey.homeslice.occlusion.OcclusionService
+import com.pridgey.homeslice.occlusion.OcclusionState
+import com.pridgey.homeslice.occlusion.WindowSnapshot
+import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import com.pridgey.homeslice.settings.LauncherSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +114,8 @@ class GestureNav(
     private val recentApps: () -> List<String>,
     /** The app or home screen in front right now. */
     private val currentApp: () -> String?,
+    /** Packages that are home screens (launchers), including Homeslice. */
+    private val homePackages: () -> Set<String>,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val wm = service.getSystemService(WindowManager::class.java)
@@ -217,16 +225,96 @@ class GestureNav(
         }
     }
 
+    private fun confirmGestures() {
+        if (settings.gestureVerified.value) return
+        settings.gestureVerified.set(true)
+        handler.removeCallbacks(verifyCheck)
+        EventLog.log(Tag.NAV, "gestures confirmed working")
+    }
+
     private fun action(name: String, global: Int) {
         val ok = service.performGlobalAction(global)
-        if (ok && (global == AccessibilityService.GLOBAL_ACTION_HOME || global == AccessibilityService.GLOBAL_ACTION_BACK) &&
-            !settings.gestureVerified.value
-        ) {
-            settings.gestureVerified.set(true)
-            handler.removeCallbacks(verifyCheck)
-            EventLog.log(Tag.NAV, "gestures confirmed working")
+        if (ok && (global == AccessibilityService.GLOBAL_ACTION_HOME || global == AccessibilityService.GLOBAL_ACTION_BACK)) {
+            confirmGestures()
         }
         EventLog.log(Tag.NAV, "gesture: $name${if (ok) "" else " (refused)"}")
+    }
+
+    /**
+     * Swipe up on one side of a split screen: send just that side home. HyperOS has no direct
+     * way to do this, so: leave split screen, make sure the other app is the one in front, and
+     * start split screen again with it. That leaves home (Homeslice) in the free half, the same
+     * state as when you put an app on the side by hand. Returns false to fall back to plain Home.
+     */
+    private fun trySideHome(x: Float): Boolean {
+        if (!settings.splitSideHome.value || splitBusy) return false
+        val windows = OcclusionState.windows.value
+        val divider = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER } ?: return false
+        // Only side-by-side splits; with a top/bottom split the bottom edge belongs to one app anyway.
+        if (divider.bounds.width() >= divider.bounds.height()) return false
+        val splitX = divider.bounds.centerX()
+        val homes = homePackages()
+        val apps = windows.filter {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.packageName != null &&
+                it.bounds.width() > 200 && it.displayId == divider.displayId
+        }
+        val left = apps.filter { it.bounds.centerX() < splitX }.maxByOrNull { it.bounds.width() * it.bounds.height() }
+        val right = apps.filter { it.bounds.centerX() > splitX }.maxByOrNull { it.bounds.width() * it.bounds.height() }
+        val swipedLeft = x < splitX
+        val gone = if (swipedLeft) left else right
+        val keep = if (swipedLeft) right else left
+        val keepPkg = keep?.packageName
+        if (gone == null || keepPkg == null || gone.packageName in homes || keepPkg in homes) {
+            EventLog.log(Tag.NAV, "side home: not a two-app split (left=${left?.packageName} right=${right?.packageName}); plain home")
+            return false
+        }
+        EventLog.log(Tag.NAV, "side home: sending ${gone.packageName} (${if (swipedLeft) "left" else "right"}) home, keeping $keepPkg")
+        splitBusy = true
+        scope.launch {
+            try {
+                sideHome(keepPkg)
+            } finally {
+                splitBusy = false
+            }
+        }
+        return true
+    }
+
+    private var splitBusy = false
+
+    private suspend fun sideHome(keepPkg: String) {
+        fun hasDivider(list: List<WindowSnapshot>) = list.any { it.type == AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER }
+        suspend fun waitFor(ms: Long, test: (List<WindowSnapshot>) -> Boolean) =
+            withTimeoutOrNull(ms) { OcclusionState.windows.first(test) }
+
+        // 1. Leave split screen.
+        val exited = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+        if (waitFor(1_500) { !hasDivider(it) } == null) {
+            EventLog.log(Tag.NAV, "side home: split didn't end (request ${if (exited) "accepted" else "refused"}); going home instead")
+            action("home (side home fallback)", AccessibilityService.GLOBAL_ACTION_HOME)
+            return
+        }
+        // 2. Make sure the app we keep is the one in front.
+        delay(250)
+        if (currentApp() != keepPkg) {
+            val intent = service.packageManager.getLaunchIntentForPackage(keepPkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val sent = intent != null && runCatching {
+                service.startActivity(intent, ActivityOptions.makeCustomAnimation(service, 0, 0).toBundle())
+            }.isSuccess
+            EventLog.log(Tag.NAV, "side home: bringing $keepPkg to front${if (sent) "" else " (failed)"}")
+            waitFor(1_500) { list -> list.any { it.packageName == keepPkg && it.type == AccessibilityWindowInfo.TYPE_APPLICATION } }
+            delay(300)
+        }
+        // 3. Split again with it; HyperOS puts home in the other half.
+        val again = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+        val result = waitFor(2_000) { hasDivider(it) }
+        val kept = OcclusionState.windows.value.firstOrNull { it.packageName == keepPkg && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        EventLog.log(
+            Tag.NAV,
+            "side home: ${if (result != null) "done" else "split didn't restart (request ${if (again) "accepted" else "refused"})"}; " +
+                "$keepPkg at ${kept?.bounds?.toShortString() ?: "gone"}",
+        )
+        if (result != null) confirmGestures()
     }
 
     // Quick switch works like stock Android: swipe right to step back through recent apps, swipe
@@ -356,10 +444,11 @@ class GestureNav(
                         // Swiped up and slowed to a stop before letting go also means Recents.
                         edge == Edge.BOTTOM && mode == Mode.UP && abs(vy) < SLOW_RELEASE_DP ->
                             action("recents (slow release)", AccessibilityService.GLOBAL_ACTION_RECENTS)
-                        edge == Edge.BOTTOM && mode == Mode.UP -> action("home", AccessibilityService.GLOBAL_ACTION_HOME)
+                        edge == Edge.BOTTOM && mode == Mode.UP ->
+                            if (!trySideHome(downX)) action("home", AccessibilityService.GLOBAL_ACTION_HOME)
                         // A quick flick counts even if it's short.
                         edge == Edge.BOTTOM && mode == Mode.NONE && up > slop * 2 && vy > 900 ->
-                            action("home (flick)", AccessibilityService.GLOBAL_ACTION_HOME)
+                            if (!trySideHome(downX)) action("home (flick)", AccessibilityService.GLOBAL_ACTION_HOME)
                         edge == Edge.BOTTOM && mode == Mode.SIDEWAYS && settings.gestureQuickSwitch.value -> switchApp(older = dx > 0)
                         // A short, quick sideways flick counts too.
                         edge == Edge.BOTTOM && mode == Mode.NONE && settings.gestureQuickSwitch.value &&
