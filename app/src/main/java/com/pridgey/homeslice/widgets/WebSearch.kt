@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -70,6 +74,11 @@ object SearchOpt {
     const val CUSTOM_NAME = "custom_name"
     const val CUSTOM_URL = "custom_url"   // with %s
     const val DEFAULT_ENGINES = "DUCKDUCKGO,BRAVE,APPS"
+    const val HEIGHT = "bar_height"       // S | M | L | FILL
+    const val VALIGN = "valign"           // TOP | CENTER | BOTTOM
+    const val WIDTH = "bar_width"         // FULL | COMPACT
+    const val SHAPE = "bar_shape"         // PILL | ROUNDED
+    const val BACKGROUND = "bar_bg"       // SOLID | SUBTLE | NONE
 
     fun engines(o: Map<String, String>): List<SearchEngine> =
         (o[ENGINES] ?: DEFAULT_ENGINES).split(',').mapNotNull { runCatching { SearchEngine.valueOf(it.trim()) }.getOrNull() }
@@ -134,12 +143,35 @@ fun WebSearchWidget(
         focus.clearFocus()
     }
 
+    // The bar keeps a sensible height and sits inside its grid space, so it doesn't turn into a
+    // slab when rows are tall (like the unfolded screen).
+    val heightMode = o[SearchOpt.HEIGHT] ?: "M"
+    val barHeight = when (heightMode) {
+        "S" -> 44.dp
+        "L" -> 64.dp
+        else -> 52.dp
+    }
+    val textStyle = if (heightMode == "S") MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge
+    val shape = if (o[SearchOpt.SHAPE] == "ROUNDED") RoundedCornerShape(16.dp) else CircleShape
+    val bg = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+        alpha = when (o[SearchOpt.BACKGROUND]) {
+            "SUBTLE" -> 0.5f
+            "NONE" -> 0f
+            else -> 0.92f
+        },
+    )
+    val align = when (o[SearchOpt.VALIGN]) {
+        "TOP" -> Alignment.TopCenter
+        "BOTTOM" -> Alignment.BottomCenter
+        else -> Alignment.Center
+    }
+    Box(modifier.fillMaxSize(), contentAlignment = align) {
     Row(
-        modifier
-            .fillMaxWidth()
-            .fillMaxHeight()
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f))
+        Modifier
+            .then(if (o[SearchOpt.WIDTH] == "COMPACT") Modifier.widthIn(max = 560.dp).fillMaxWidth() else Modifier.fillMaxWidth())
+            .then(if (heightMode == "FILL") Modifier.fillMaxHeight() else Modifier.heightIn(max = barHeight).fillMaxHeight())
+            .clip(shape)
+            .background(bg)
             .then(if (engine == SearchEngine.APPS) Modifier.clickable(onClick = onSearchApps) else Modifier)
             .padding(start = 6.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -170,14 +202,14 @@ fun WebSearchWidget(
         }
         Spacer(Modifier.width(6.dp))
         if (engine == SearchEngine.APPS) {
-            Text("Search apps", style = MaterialTheme.typography.bodyLarge, color = onSurface, modifier = Modifier.weight(1f))
+            Text("Search apps", style = textStyle, color = onSurface, modifier = Modifier.weight(1f))
             Icon(Icons.Filled.Search, null, tint = onSurface, modifier = Modifier.padding(end = 10.dp).size(22.dp))
         } else {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) {
                     Text(
                         "Search ${SearchOpt.label(engine, o)}",
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = textStyle,
                         color = onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -187,7 +219,7 @@ fun WebSearchWidget(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    textStyle = textStyle.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { submit() }),
@@ -201,6 +233,7 @@ fun WebSearchWidget(
                 Icon(Icons.Filled.Search, null, tint = onSurface, modifier = Modifier.padding(end = 10.dp).size(22.dp))
             }
         }
+    }
     }
 }
 

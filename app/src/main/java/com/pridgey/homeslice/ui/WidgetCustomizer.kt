@@ -381,6 +381,19 @@ private fun SearchOptions(o: Map<String, String>, setOption: (String, String?) -
             modifier = Modifier.fillMaxWidth(),
         )
     }
+    val so = com.pridgey.homeslice.widgets.SearchOpt
+    Label("Bar height")
+    Choices(listOf("S" to "Slim", "M" to "Medium", "L" to "Large", "FILL" to "Fill its space"), o[so.HEIGHT] ?: "M") { setOption(so.HEIGHT, it) }
+    if ((o[so.HEIGHT] ?: "M") != "FILL") {
+        Label("Position in its space")
+        Choices(listOf("TOP" to "Top", "CENTER" to "Middle", "BOTTOM" to "Bottom"), o[so.VALIGN] ?: "CENTER") { setOption(so.VALIGN, it) }
+    }
+    Label("Width")
+    Choices(listOf("FULL" to "Full", "COMPACT" to "Compact"), o[so.WIDTH] ?: "FULL") { setOption(so.WIDTH, it) }
+    Label("Shape")
+    Choices(listOf("PILL" to "Pill", "ROUNDED" to "Rounded"), o[so.SHAPE] ?: "PILL") { setOption(so.SHAPE, it) }
+    Label("Bar background")
+    Choices(listOf("SOLID" to "Solid", "SUBTLE" to "Subtle", "NONE" to "None"), o[so.BACKGROUND] ?: "SOLID") { setOption(so.BACKGROUND, it) }
     if (enabled.any { it != com.pridgey.homeslice.widgets.SearchEngine.APPS }) {
         val browsers = remember { com.pridgey.homeslice.widgets.SearchOpt.browsers(context) }
         Label("Open results in")
