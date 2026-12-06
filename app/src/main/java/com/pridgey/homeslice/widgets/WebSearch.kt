@@ -44,6 +44,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,13 +143,31 @@ fun WebSearchWidget(
     val engine = SearchOpt.current(o)
     var menu by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    // The field only takes focus after you tap it, so coming home never pops the keyboard up,
+    // and leaving home lets go of it.
+    var armed by remember { mutableStateOf(false) }
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(armed) { if (armed) runCatching { requester.requestFocus() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                armed = false
+                query = ""
+                focus.clearFocus(force = true)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     val onSurface = MaterialTheme.colorScheme.onSurfaceVariant
 
     fun submit() {
         if (query.isBlank()) return
         runWebSearch(context, engine, o, query)
         query = ""
-        focus.clearFocus()
+        armed = false
+        focus.clearFocus(force = true)
     }
 
     // The bar keeps a sensible height and sits inside its grid space, so it doesn't turn into a
@@ -223,8 +250,13 @@ fun WebSearchWidget(
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { submit() }),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(requester)
+                        .focusProperties { canFocus = armed }
+                        .onFocusChanged { if (!it.isFocused && armed && query.isEmpty()) armed = false },
                 )
+                if (!armed) Box(Modifier.matchParentSize().clickable { armed = true })
             }
             if (query.isNotEmpty()) {
                 IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear", tint = onSurface) }
