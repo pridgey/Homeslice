@@ -93,6 +93,7 @@ fun HomeScreen(
 ) {
     val settings = LocalActions.current.app.settings
     val haptics = LocalHapticFeedback.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val searchBar by settings.searchBar.state.collectAsStateWithLifecycle()
     val locked by settings.lockLayout.state.collectAsStateWithLifecycle()
     val iconScale by settings.iconScale.state.collectAsStateWithLifecycle()
@@ -117,12 +118,16 @@ fun HomeScreen(
         modifier
             .fillMaxSize()
             .pointerInput(editMode) {
-                detectTapGestures(onLongPress = {
-                    if (!editMode) {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onOpenMenu()
-                    }
-                })
+                detectTapGestures(
+                    // Tapping empty space lets go of the search bar (and closes the keyboard).
+                    onTap = { focusManager.clearFocus(force = true) },
+                    onLongPress = {
+                        if (!editMode) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onOpenMenu()
+                        }
+                    },
+                )
             },
     ) {
         val natural = naturalProfile(mirrored, folded, maxWidth.value, sideLayout)

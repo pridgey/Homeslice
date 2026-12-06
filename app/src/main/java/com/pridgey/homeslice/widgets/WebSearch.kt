@@ -44,6 +44,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -148,6 +152,23 @@ fun WebSearchWidget(
     var armed by remember { mutableStateOf(false) }
     val requester = remember { FocusRequester() }
     LaunchedEffect(armed) { if (armed) runCatching { requester.requestFocus() } }
+    fun letGo() {
+        armed = false
+        focus.clearFocus(force = true)
+    }
+    // Back lets go of the search bar.
+    BackHandler(enabled = armed) { letGo() }
+    // So does closing the keyboard.
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    val imeWasShown = remember { booleanArrayOf(false) }
+    LaunchedEffect(imeBottom, armed) {
+        if (imeBottom > 0) {
+            imeWasShown[0] = true
+        } else if (imeWasShown[0]) {
+            imeWasShown[0] = false
+            if (armed) letGo()
+        }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
