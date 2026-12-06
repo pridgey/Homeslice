@@ -25,6 +25,12 @@
         <intent><action android:name="com.teslacoilsw.launcher.THEME" /></intent>
         <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
         <intent><action android:name="com.anddoes.launcher.THEME" /></intent>
+        <!-- Browsers, to open search results in the one you pick. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
     </queries>
 
     <application

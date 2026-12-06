@@ -137,7 +137,7 @@ fun BuiltinWidget(
         Builtin.PHOTO -> PhotoWidget(o, onOptions, modifier)
         Builtin.NOTE -> NoteWidget(o, onOptions, modifier)
         Builtin.BATTERY -> BatteryWidget(o, modifier)
-        Builtin.SEARCH -> SearchWidget(onSearch, modifier)
+        Builtin.SEARCH -> WebSearchWidget(o, onOptions, onSearch, modifier)
         null -> Unit
     }
 }
@@ -618,22 +618,3 @@ private fun BatteryWidget(o: Map<String, String>, modifier: Modifier) {
     }
 }
 
-// ---- Search ----
-
-@Composable
-private fun SearchWidget(onSearch: () -> Unit, modifier: Modifier) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .fillMaxHeight()
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f))
-            .clickable(onClick = onSearch)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(12.dp))
-        Text("Search apps", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}

@@ -219,7 +219,11 @@ private fun ContentOptions(
             Choices(listOf("RING" to "Ring", "BAR" to "Bar", "TEXT" to "Text"), o[Opt.STYLE] ?: "RING") { setOption(Opt.STYLE, it) }
             TextLook(o, setOption)
         }
-        Builtin.SEARCH, null -> Unit
+        Builtin.SEARCH -> {
+            Heading("Search")
+            SearchOptions(o, setOption)
+        }
+        null -> Unit
     }
 }
 
@@ -325,5 +329,63 @@ private fun SliderRow(
             )
         }
         Slider(value = value.coerceIn(range), onValueChange = onChange, valueRange = range)
+    }
+}
+
+/** Which engines the search bar offers, which it starts with, and which browser opens results. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchOptions(o: Map<String, String>, setOption: (String, String?) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val enabled = com.pridgey.homeslice.widgets.SearchOpt.engines(o)
+    Label("Search with (tap to add or remove)")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.pridgey.homeslice.widgets.SearchEngine.entries.forEach { e ->
+            val on = e in enabled
+            FilterChip(
+                selected = on,
+                onClick = {
+                    val next = if (on) enabled - e else enabled + e
+                    if (next.isNotEmpty()) setOption(com.pridgey.homeslice.widgets.SearchOpt.ENGINES, next.joinToString(",") { it.name })
+                },
+                label = { Text(com.pridgey.homeslice.widgets.SearchOpt.label(e, o)) },
+                leadingIcon = { com.pridgey.homeslice.widgets.EngineBadge(e, o) },
+            )
+        }
+    }
+    if (enabled.size > 1) {
+        Label("Starts on")
+        Choices(enabled.map { it.name to com.pridgey.homeslice.widgets.SearchOpt.label(it, o) }, com.pridgey.homeslice.widgets.SearchOpt.current(o).name) {
+            setOption(com.pridgey.homeslice.widgets.SearchOpt.ENGINE, it)
+        }
+        Text(
+            "Tap the letter on the search bar to switch engines; it remembers the last one used.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (com.pridgey.homeslice.widgets.SearchEngine.CUSTOM in enabled) {
+        OutlinedTextField(
+            value = o[com.pridgey.homeslice.widgets.SearchOpt.CUSTOM_NAME].orEmpty(),
+            onValueChange = { setOption(com.pridgey.homeslice.widgets.SearchOpt.CUSTOM_NAME, it) },
+            label = { Text("Custom engine name") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = o[com.pridgey.homeslice.widgets.SearchOpt.CUSTOM_URL].orEmpty(),
+            onValueChange = { setOption(com.pridgey.homeslice.widgets.SearchOpt.CUSTOM_URL, it) },
+            label = { Text("Search URL, with %s for the search") },
+            placeholder = { Text("https://example.com/search?q=%s") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    if (enabled.any { it != com.pridgey.homeslice.widgets.SearchEngine.APPS }) {
+        val browsers = remember { com.pridgey.homeslice.widgets.SearchOpt.browsers(context) }
+        Label("Open results in")
+        Choices(listOf("" to "Default browser") + browsers, o[com.pridgey.homeslice.widgets.SearchOpt.BROWSER].orEmpty()) {
+            setOption(com.pridgey.homeslice.widgets.SearchOpt.BROWSER, it.ifEmpty { null })
+        }
     }
 }

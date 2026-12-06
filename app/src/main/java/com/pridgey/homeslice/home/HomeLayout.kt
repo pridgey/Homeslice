@@ -28,7 +28,7 @@ enum class Builtin(val label: String, val description: String, val defaultW: Int
     PHOTO("Photo", "A picture you choose", 2, 2),
     NOTE("Note", "A short note you can edit in place", 2, 2),
     BATTERY("Battery", "Charge level as a ring, bar or text", 2, 2),
-    SEARCH("Search bar", "Opens app search; place it anywhere", 4, 1),
+    SEARCH("Search bar", "Search the web (DuckDuckGo, Brave and more) or your apps", 4, 1),
 }
 
 /** Every position and size is in half cells, so items can sit between grid lines. */
