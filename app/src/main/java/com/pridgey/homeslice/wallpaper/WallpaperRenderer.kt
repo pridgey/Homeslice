@@ -71,6 +71,16 @@ class GlCore {
         GLES20.glViewport(0, 0, width, height)
     }
 
+    /** Matches the drawing size to the surface's real size (it can lag behind a rotation). */
+    fun syncSize() {
+        if (!ready) return
+        val w = IntArray(1)
+        val h = IntArray(1)
+        EGL14.eglQuerySurface(display, surface, EGL14.EGL_WIDTH, w, 0)
+        EGL14.eglQuerySurface(display, surface, EGL14.EGL_HEIGHT, h, 0)
+        if (w[0] > 0 && h[0] > 0 && (w[0] != width || h[0] != height)) resize(w[0], h[0])
+    }
+
     fun swap() {
         if (ready) EGL14.eglSwapBuffers(display, surface)
     }

@@ -68,7 +68,7 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
     private var choreographer: Choreographer? = null
 
     // ---- main-thread state ----
-    private var lastWidth = 0
+    private var lastArea = 0L
     private var screenTurnedOn = false
     private val rotateCheck = Runnable { checkRotation() }
 
@@ -108,15 +108,21 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
     }
 
     fun surfaceChanged(width: Int, height: Int) {
-        // A big width change means the phone was folded or unfolded.
-        if (lastWidth != 0 && abs(width - lastWidth) > lastWidth * 0.3f && settings.wallpaperRotateFold.value && !isPreview) {
+        // A big change in area means the phone was folded or unfolded (rotating keeps the area).
+        val area = width.toLong() * height
+        if (lastArea != 0L && maxOf(area, lastArea).toFloat() / minOf(area, lastArea).coerceAtLeast(1) > 1.5f &&
+            settings.wallpaperRotateFold.value && !isPreview
+        ) {
             main.post { advance("fold/unfold") }
         }
-        lastWidth = width
+        lastArea = area
         gl.post {
             core.resize(width, height)
             requestFrame()
         }
+        // The surface can finish resizing a little after this, e.g. when rotating; draw again so
+        // a still photo doesn't stay stretched.
+        for (delayMs in longArrayOf(80, 250, 600)) gl.postDelayed({ requestFrame() }, delayMs)
     }
 
     /** The surface must not be touched after this returns. */
@@ -301,6 +307,7 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
     private fun drawFrame() {
         frameScheduled = false
         if (!core.ready) return
+        core.syncSize()
         val now = SystemClock.uptimeMillis()
         val fading = next?.ready == true
         val zooming = zoomMs > 0 && now - zoomStart < zoomMs

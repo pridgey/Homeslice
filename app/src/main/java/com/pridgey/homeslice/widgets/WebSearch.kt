@@ -5,6 +5,25 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import android.view.WindowManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -92,6 +111,7 @@ object SearchOpt {
     const val WIDTH = "bar_width"         // FULL | COMPACT
     const val SHAPE = "bar_shape"         // PILL | ROUNDED
     const val BACKGROUND = "bar_bg"       // SOLID | SUBTLE | NONE
+    const val SUGGEST = "suggest"         // "false" turns off suggestions
 
     fun engines(o: Map<String, String>): List<SearchEngine> =
         (o[ENGINES] ?: DEFAULT_ENGINES).split(',').mapNotNull { runCatching { SearchEngine.valueOf(it.trim()) }.getOrNull() }
@@ -131,8 +151,8 @@ fun runWebSearch(context: Context, engine: SearchEngine, o: Map<String, String>,
 }
 
 /**
- * The search bar widget: pick an engine from the button on the left, type, and press search.
- * "Apps" opens Homeslice's app search instead.
+ * The search bar widget. Tapping it opens the search panel above the keyboard (so you can see
+ * what you type); the letter on the left switches engine. "Apps" opens Homeslice's app search.
  */
 @Composable
 fun WebSearchWidget(
@@ -141,55 +161,11 @@ fun WebSearchWidget(
     onSearchApps: () -> Unit,
     modifier: Modifier,
 ) {
-    val context = LocalContext.current
-    val focus = LocalFocusManager.current
     val engines = SearchOpt.engines(o)
     val engine = SearchOpt.current(o)
     var menu by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    // The field only takes focus after you tap it, so coming home never pops the keyboard up,
-    // and leaving home lets go of it.
-    var armed by remember { mutableStateOf(false) }
-    val requester = remember { FocusRequester() }
-    LaunchedEffect(armed) { if (armed) runCatching { requester.requestFocus() } }
-    fun letGo() {
-        armed = false
-        focus.clearFocus(force = true)
-    }
-    // Back lets go of the search bar.
-    BackHandler(enabled = armed) { letGo() }
-    // So does closing the keyboard.
-    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
-    val imeWasShown = remember { booleanArrayOf(false) }
-    LaunchedEffect(imeBottom, armed) {
-        if (imeBottom > 0) {
-            imeWasShown[0] = true
-        } else if (imeWasShown[0]) {
-            imeWasShown[0] = false
-            if (armed) letGo()
-        }
-    }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                armed = false
-                query = ""
-                focus.clearFocus(force = true)
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
+    var panel by remember { mutableStateOf(false) }
     val onSurface = MaterialTheme.colorScheme.onSurfaceVariant
-
-    fun submit() {
-        if (query.isBlank()) return
-        runWebSearch(context, engine, o, query)
-        query = ""
-        armed = false
-        focus.clearFocus(force = true)
-    }
 
     // The bar keeps a sensible height and sits inside its grid space, so it doesn't turn into a
     // slab when rows are tall (like the unfolded screen).
@@ -214,80 +190,199 @@ fun WebSearchWidget(
         else -> Alignment.Center
     }
     Box(modifier.fillMaxSize(), contentAlignment = align) {
-    Row(
-        Modifier
-            .then(if (o[SearchOpt.WIDTH] == "COMPACT") Modifier.widthIn(max = 560.dp).fillMaxWidth() else Modifier.fillMaxWidth())
-            .then(if (heightMode == "FILL") Modifier.fillMaxHeight() else Modifier.heightIn(max = barHeight).fillMaxHeight())
-            .clip(shape)
-            .background(bg)
-            .then(if (engine == SearchEngine.APPS) Modifier.clickable(onClick = onSearchApps) else Modifier)
-            .padding(start = 6.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Engine button
-        Box {
-            Row(
-                Modifier
-                    .clip(CircleShape)
-                    .clickable(enabled = engines.size > 1) { menu = true }
-                    .padding(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                EngineBadge(engine, o)
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                engines.forEach { e ->
-                    DropdownMenuItem(
-                        text = { Text(SearchOpt.label(e, o), fontWeight = if (e == engine) FontWeight.Bold else FontWeight.Normal) },
-                        leadingIcon = { EngineBadge(e, o) },
-                        onClick = {
-                            menu = false
-                            onOptions { it + (SearchOpt.ENGINE to e.name) }
-                        },
-                    )
+        Row(
+            Modifier
+                .then(if (o[SearchOpt.WIDTH] == "COMPACT") Modifier.widthIn(max = 560.dp).fillMaxWidth() else Modifier.fillMaxWidth())
+                .then(if (heightMode == "FILL") Modifier.fillMaxHeight() else Modifier.heightIn(max = barHeight).fillMaxHeight())
+                .clip(shape)
+                .background(bg)
+                .clickable { if (engine == SearchEngine.APPS) onSearchApps() else panel = true }
+                .padding(start = 6.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box {
+                Row(
+                    Modifier.clip(CircleShape).clickable(enabled = engines.size > 1) { menu = true }.padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) { EngineBadge(engine, o) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    engines.forEach { e ->
+                        DropdownMenuItem(
+                            text = { Text(SearchOpt.label(e, o), fontWeight = if (e == engine) FontWeight.Bold else FontWeight.Normal) },
+                            leadingIcon = { EngineBadge(e, o) },
+                            onClick = {
+                                menu = false
+                                onOptions { it + (SearchOpt.ENGINE to e.name) }
+                            },
+                        )
+                    }
                 }
             }
-        }
-        Spacer(Modifier.width(6.dp))
-        if (engine == SearchEngine.APPS) {
-            Text("Search apps", style = textStyle, color = onSurface, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (engine == SearchEngine.APPS) "Search apps" else "Search ${SearchOpt.label(engine, o)}",
+                style = textStyle,
+                color = onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             Icon(Icons.Filled.Search, null, tint = onSurface, modifier = Modifier.padding(end = 10.dp).size(22.dp))
-        } else {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
-                    Text(
-                        "Search ${SearchOpt.label(engine, o)}",
-                        style = textStyle,
-                        color = onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = textStyle.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { submit() }),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(requester)
-                        .focusProperties { canFocus = armed }
-                        .onFocusChanged { if (!it.isFocused && armed && query.isEmpty()) armed = false },
-                )
-                if (!armed) Box(Modifier.matchParentSize().clickable { armed = true })
-            }
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear", tint = onSurface) }
-                IconButton(onClick = ::submit) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Search", tint = MaterialTheme.colorScheme.primary) }
-            } else {
-                Icon(Icons.Filled.Search, null, tint = onSurface, modifier = Modifier.padding(end = 10.dp).size(22.dp))
-            }
         }
     }
+    if (panel) {
+        SearchPanel(
+            o = o,
+            start = engine,
+            onEngine = { e -> onOptions { it + (SearchOpt.ENGINE to e.name) } },
+            onSearchApps = {
+                panel = false
+                onSearchApps()
+            },
+            onClose = { panel = false },
+        )
     }
+}
+
+/**
+ * Full-width search panel that sits right above the keyboard: engine chips, a big text field,
+ * and (optionally) suggestions from DuckDuckGo as you type. Back or tapping outside closes it.
+ */
+@Composable
+private fun SearchPanel(
+    o: Map<String, String>,
+    start: SearchEngine,
+    onEngine: (SearchEngine) -> Unit,
+    onSearchApps: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val engines = SearchOpt.engines(o).filter { it != SearchEngine.APPS }.ifEmpty { listOf(SearchEngine.DUCKDUCKGO) }
+    var engine by remember { mutableStateOf(if (start == SearchEngine.APPS) engines.first() else start) }
+    var query by remember { mutableStateOf("") }
+    val requester = remember { FocusRequester() }
+    val suggestOn = o[SearchOpt.SUGGEST] != "false"
+    val suggestions by produceState(emptyList<String>(), query, suggestOn) {
+        value = if (!suggestOn || query.isBlank()) emptyList() else {
+            delay(150) // wait for a pause in typing
+            fetchSuggestions(query)
+        }
+    }
+
+    fun go(text: String = query) {
+        if (text.isBlank()) return
+        runWebSearch(context, engine, o, text)
+        onClose()
+    }
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        (LocalView.current.parent as? DialogWindowProvider)?.window?.let { w ->
+            SideEffect {
+                w.setDimAmount(0.35f)
+                w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
+        }
+        Box(
+            Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Suggestions, nearest the field at the bottom.
+                    suggestions.take(6).reversed().forEach { s ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { go(s) }.padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(s, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward, "Use this",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp).clickable { query = s },
+                            )
+                        }
+                    }
+                    // Engines
+                    if (engines.size > 1 || SearchEngine.APPS in SearchOpt.engines(o)) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            engines.forEach { e ->
+                                FilterChip(
+                                    selected = e == engine,
+                                    onClick = {
+                                        engine = e
+                                        onEngine(e)
+                                    },
+                                    label = { Text(SearchOpt.label(e, o)) },
+                                    leadingIcon = { EngineBadge(e, o) },
+                                )
+                            }
+                            if (SearchEngine.APPS in SearchOpt.engines(o)) {
+                                FilterChip(selected = false, onClick = onSearchApps, label = { Text("Apps") }, leadingIcon = { EngineBadge(SearchEngine.APPS, o) })
+                            }
+                        }
+                    }
+                    // The field
+                    Row(
+                        Modifier.fillMaxWidth().clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.weight(1f).padding(vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                Text("Search ${SearchOpt.label(engine, o)}", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { go() }),
+                                modifier = Modifier.fillMaxWidth().focusRequester(requester),
+                            )
+                        }
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear") }
+                        IconButton(onClick = { go() }, enabled = query.isNotBlank()) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, "Search", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit) {
+            delay(80)
+            runCatching { requester.requestFocus() }
+        }
+    }
+}
+
+/** Search suggestions from DuckDuckGo's public autocomplete. */
+private suspend fun fetchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val url = java.net.URL("https://duckduckgo.com/ac/?type=list&q=" + URLEncoder.encode(query, "UTF-8"))
+        val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 3000
+            readTimeout = 3000
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        val arr = org.json.JSONArray(body).getJSONArray(1)
+        (0 until arr.length()).map { arr.getString(it) }.filter { !it.equals(query.trim(), ignoreCase = true) }
+    }.getOrDefault(emptyList())
 }
 
 /** A small round badge with the engine's first letter. */

@@ -382,6 +382,9 @@ private fun SearchOptions(o: Map<String, String>, setOption: (String, String?) -
         )
     }
     val so = com.pridgey.homeslice.widgets.SearchOpt
+    ToggleRow("Suggestions as you type", "From DuckDuckGo's autocomplete; what you type is sent to DuckDuckGo", o[so.SUGGEST] != "false") {
+        setOption(so.SUGGEST, if (it) null else "false")
+    }
     Label("Bar height")
     Choices(listOf("S" to "Slim", "M" to "Medium", "L" to "Large", "FILL" to "Fill its space"), o[so.HEIGHT] ?: "M") { setOption(so.HEIGHT, it) }
     if ((o[so.HEIGHT] ?: "M") != "FILL") {
