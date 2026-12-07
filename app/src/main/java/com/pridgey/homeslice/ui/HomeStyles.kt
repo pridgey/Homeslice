@@ -296,7 +296,7 @@ private fun FavoritesList(
                             AppIcon(entry, 36.dp * scale, generation)
                             Spacer(Modifier.width(16.dp * scale))
                         }
-                        Text(entry.label, style = style.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        WText(entry.label, style = style.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, -1) })
@@ -311,7 +311,7 @@ private fun FavoritesList(
             }
             if (favorites.isEmpty()) {
                 item {
-                    Text(
+                    WText(
                         "Touch the letters on the right to find any app, then long-press it and choose Add to home to list it here. Long-press empty space to add widgets.",
                         style = MaterialTheme.typography.bodyLarge.merge(OnWallpaperText),
                         modifier = Modifier.padding(end = 16.dp),
@@ -350,7 +350,9 @@ private fun ListWidgetRow(
     // Line the widget's edge up with the app icons below (rows are inset 8 dp), and use the
     // same spacing as the app rows.
     val inset = (8 - style.margin).coerceAtLeast(0).dp
-    Box(modifier.fillMaxWidth().padding(start = inset, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+    // Fitted widgets get a little more breathing room than fixed sizes.
+    val gap = if (size == "AUTO") 12.dp else 6.dp
+    Box(modifier.fillMaxWidth().padding(start = inset, end = 8.dp, top = gap, bottom = gap)) {
         HomeWidgetContent(item, style, callbacks, onLongPress = { menu = true }, modifier = Modifier.fillMaxWidth().height(height))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             listOf("AUTO" to "Fit content", "S" to "Small", "M" to "Medium", "L" to "Large").forEach { (k, name) ->
@@ -446,7 +448,7 @@ private fun AllAppsList(
                                 AppIcon(entry, 32.dp, generation)
                                 Spacer(Modifier.width(14.dp))
                             }
-                            Text(entry.label, style = MaterialTheme.typography.titleLarge.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            WText(entry.label, style = MaterialTheme.typography.titleLarge.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         AppMenu(entry, more, onDismiss = { more = false }, source = LaunchSource(view, null))
                     }
@@ -477,12 +479,12 @@ private fun ListClock() {
             .padding(4.dp),
     ) {
         val is24 = android.text.format.DateFormat.is24HourFormat(context)
-        Text(
+        WText(
             SimpleDateFormat(if (is24) "HH:mm" else "h:mm", Locale.getDefault()).format(now),
             style = MaterialTheme.typography.displayLarge.merge(OnWallpaperText),
             fontWeight = FontWeight.Light,
         )
-        Text(
+        WText(
             SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(now),
             style = MaterialTheme.typography.titleMedium.merge(OnWallpaperText),
         )
@@ -550,7 +552,7 @@ private fun WaveRail(
                     kotlin.math.exp(-(d * d))
                 }
                 val active = l == current || (touchY == null && l == highlight)
-                Text(
+                WText(
                     l.toString(),
                     style = MaterialTheme.typography.labelMedium.merge(OnWallpaperText),
                     color = if (active) MaterialTheme.colorScheme.primary else Color.Unspecified,
@@ -657,7 +659,7 @@ fun TileHome(
                 }
             }
             if (keys.isEmpty()) {
-                Text(
+                WText(
                     "Long-press apps in the drawer and add them to home to pin them as tiles.",
                     style = MaterialTheme.typography.bodyLarge.merge(OnWallpaperText),
                     modifier = Modifier.padding(24.dp),

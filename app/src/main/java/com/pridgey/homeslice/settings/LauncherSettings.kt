@@ -126,6 +126,8 @@ class LauncherSettings(context: Context) {
     val wallpaperBatterySaver = bool("wallpaper_battery_saver", true)
     val wallpaperFps = int("wallpaper_fps", 30)
     val wallpaperZoom = bool("wallpaper_zoom", true)
+    /** Colour of text drawn on the wallpaper: AUTO (by brightness behind it) | LIGHT | DARK. */
+    val wallpaperTextMode = string("wallpaper_text_mode", "AUTO")
     /** When the wallpaper last changed (epoch ms, as text). */
     val wallpaperChangedAt = string("wallpaper_changed_at", "0")
 

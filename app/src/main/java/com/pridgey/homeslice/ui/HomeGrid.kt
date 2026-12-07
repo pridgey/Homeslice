@@ -290,7 +290,7 @@ fun HomeGrid(
         }
 
         if (items.isEmpty() && !editMode) {
-            Text(
+            WText(
                 "Long-press empty space to add widgets, or long-press any app in the drawer to add it here",
                 style = MaterialTheme.typography.bodyMedium.merge(OnWallpaperText),
                 textAlign = TextAlign.Center,
@@ -564,7 +564,7 @@ private fun HomeAppItem(
             }
             if (showLabel) {
                 Spacer(Modifier.height(6.dp))
-                Text(
+                WText(
                     entry.label,
                     style = MaterialTheme.typography.labelMedium.merge(OnWallpaperText),
                     maxLines = 1,
@@ -590,7 +590,7 @@ private fun AppWidgetItem(widgetId: Int, scale: Float, onLongPress: () -> Unit) 
     val longPress by rememberUpdatedState(onLongPress)
     if (info == null) {
         Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-            Text("Widget unavailable", style = MaterialTheme.typography.labelMedium.merge(OnWallpaperText), textAlign = TextAlign.Center)
+            WText("Widget unavailable", style = MaterialTheme.typography.labelMedium.merge(OnWallpaperText), textAlign = TextAlign.Center)
         }
         return
     }

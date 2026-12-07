@@ -134,6 +134,14 @@ fun WallpaperSettings(s: LauncherSettings) {
     }
     Slider(value = dim, onValueChange = { s.wallpaperDim.set(it) }, valueRange = 0f..0.6f)
     PrefSwitch("Zoom with unfolding and the app drawer", null, s.wallpaperZoom)
+    Label2("Text on the wallpaper")
+    val textMode by s.wallpaperTextMode.state.collectAsStateWithLifecycle()
+    Chips(listOf("AUTO" to "Automatic", "LIGHT" to "Always light", "DARK" to "Always dark"), textMode) { s.wallpaperTextMode.set(it) }
+    Text(
+        "Automatic looks at the wallpaper behind each label and the clock, and uses dark text over bright areas.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     Label2("Motion frame rate")
     val fps by s.wallpaperFps.state.collectAsStateWithLifecycle()
     Chips(listOf(30 to "30 fps (saves battery)", 60 to "60 fps"), fps) { s.wallpaperFps.set(it) }

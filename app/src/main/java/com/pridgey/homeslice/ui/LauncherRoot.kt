@@ -54,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -335,6 +336,22 @@ fun LauncherRoot(
     }
     LaunchedEffect(folded) { EventLog.logIfChanged("posture", Tag.FOLD, "posture: ${if (folded) "folded" else "unfolded"}") }
     val itemPositions = remember { ItemPositions() }
+    // Keep track of how bright the wallpaper is, so text on it can stay readable.
+    val toneKeys = listOf(
+        app.settings.wallpaperMode.state.collectAsStateWithLifecycle().value,
+        app.settings.wallpaperItems.state.collectAsStateWithLifecycle().value,
+        app.settings.wallpaperIndex.state.collectAsStateWithLifecycle().value,
+        app.settings.wallpaperDim.state.collectAsStateWithLifecycle().value,
+    )
+    LaunchedEffect(toneKeys) { WallpaperTone.refresh(context, app.settings) }
+    DisposableEffect(Unit) {
+        val wm = android.app.WallpaperManager.getInstance(context)
+        val listener = android.app.WallpaperManager.OnColorsChangedListener { _, _ ->
+            scope.launch { WallpaperTone.refresh(context, app.settings) }
+        }
+        runCatching { wm.addOnColorsChangedListener(listener, android.os.Handler(android.os.Looper.getMainLooper())) }
+        onDispose { runCatching { wm.removeOnColorsChangedListener(listener) } }
+    }
     val unfold = rememberUnfoldTransition(folded, itemPositions, app.settings, view)
     // Let the Homeslice wallpaper zoom with the drawer.
     LaunchedEffect(Unit) {
