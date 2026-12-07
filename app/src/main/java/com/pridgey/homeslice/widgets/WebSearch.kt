@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.imePadding
@@ -331,10 +332,17 @@ private fun SearchPanel(
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
             ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Suggestions, nearest the field at the bottom.
-                    suggestions.take(6).reversed().forEach { s ->
+                    // Suggestions, nearest the field at the bottom. They only get the space that's
+                    // left after the field and engine chips, and scroll inside it, so the field
+                    // always stays visible above the keyboard.
+                    if (suggestions.isNotEmpty()) Column(
+                        Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState(), reverseScrolling = true),
+                    ) {
+                    suggestions.take(8).reversed().forEach { s ->
                         Row(
-                            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { go(s) }.padding(horizontal = 8.dp, vertical = 10.dp),
+                            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { go(s) }.padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -346,6 +354,7 @@ private fun SearchPanel(
                                 modifier = Modifier.size(18.dp).clickable { query = s },
                             )
                         }
+                    }
                     }
                     // Engines
                     if (engines.size > 1 || SearchEngine.APPS in SearchOpt.engines(o)) {
