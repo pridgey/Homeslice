@@ -37,6 +37,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.SolidColor
 import com.pridgey.homeslice.home.Builtin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,33 +73,72 @@ fun WidgetPicker(
         }
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(12.dp),
-        shape = MaterialTheme.shapes.extraLarge,
-        tonalElevation = 6.dp,
-    ) {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = onClose) { Text("Close") }
+    var query by remember { mutableStateOf("") }
+    val q = query.trim().lowercase()
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close") }
+                Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 4.dp).weight(1f))
             }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
-                item { SectionTitle("Homeslice") }
-                items(Builtin.entries) { builtin ->
-                    PickerRow(
-                        title = builtin.label,
-                        subtitle = "${builtin.defaultW}×${builtin.defaultH}",
-                        preview = null,
-                        onClick = { onPickBuiltin(builtin) },
+            // Search
+            Row(
+                Modifier
+                    .padding(horizontal = 16.dp)
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text("Search widgets", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                groups.forEach { (appLabel, infos) ->
+                if (query.isNotEmpty()) {
+                    Icon(Icons.Filled.Close, "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { query = "" })
+                }
+            }
+            val builtins = Builtin.entries.filter { q.isEmpty() || q in it.label.lowercase() || q in it.description.lowercase() }
+            val shownGroups = groups.mapNotNull { (appLabel, infos) ->
+                if (q.isEmpty() || q in appLabel.lowercase()) appLabel to infos
+                else infos.filter { q in it.loadLabel(context.packageManager).lowercase() }.takeIf { it.isNotEmpty() }?.let { appLabel to it }
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                if (builtins.isNotEmpty()) {
+                    item { SectionTitle("Homeslice") }
+                    items(builtins) { builtin ->
+                        PickerRow(
+                            title = builtin.label,
+                            subtitle = "${builtin.description} · ${builtin.defaultW}×${builtin.defaultH}",
+                            preview = null,
+                            onClick = { onPickBuiltin(builtin) },
+                        )
+                    }
+                }
+                shownGroups.forEach { (appLabel, infos) ->
                     item(key = "header-${infos.first().provider.packageName}") { SectionTitle(appLabel) }
                     items(infos, key = { it.provider.flattenToString() + it.profile.hashCode() }) { info ->
                         WidgetRow(info, onClick = { onPickWidget(info) })
+                    }
+                }
+                if (builtins.isEmpty() && shownGroups.isEmpty()) {
+                    item {
+                        Text(
+                            "No widgets match \u201c$query\u201d",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
                     }
                 }
             }
