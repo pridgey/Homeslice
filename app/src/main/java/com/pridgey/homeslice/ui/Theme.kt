@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,7 +74,7 @@ fun androidx.compose.ui.Modifier.pressable(
     highlight: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f),
     pressedScale: Float = 0.97f,
     tilt: Boolean = false,
-): androidx.compose.ui.Modifier = androidx.compose.ui.composed {
+): androidx.compose.ui.Modifier = composed {
     val interaction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
