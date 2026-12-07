@@ -593,6 +593,9 @@ fun LauncherRoot(
                 WidgetCustomizer(itemId = id, childId = child, onClose = { customizing = null })
             }
 
+            // The search bar's typing panel, above everything and above the keyboard.
+            com.pridgey.homeslice.widgets.SearchPanelHost()
+
             if (debugOpen) {
                 DebugPanel(
                     app = app,

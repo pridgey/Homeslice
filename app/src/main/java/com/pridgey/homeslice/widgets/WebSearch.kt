@@ -164,7 +164,6 @@ fun WebSearchWidget(
     val engines = SearchOpt.engines(o)
     val engine = SearchOpt.current(o)
     var menu by remember { mutableStateOf(false) }
-    var panel by remember { mutableStateOf(false) }
     val onSurface = MaterialTheme.colorScheme.onSurfaceVariant
 
     // The bar keeps a sensible height and sits inside its grid space, so it doesn't turn into a
@@ -196,7 +195,18 @@ fun WebSearchWidget(
                 .then(if (heightMode == "FILL") Modifier.fillMaxHeight() else Modifier.heightIn(max = barHeight).fillMaxHeight())
                 .clip(shape)
                 .background(bg)
-                .clickable { if (engine == SearchEngine.APPS) onSearchApps() else panel = true }
+                .clickable {
+                    if (engine == SearchEngine.APPS) {
+                        onSearchApps()
+                    } else {
+                        SearchPanelRequest.current = SearchPanelArgs(
+                            o = o,
+                            start = engine,
+                            onEngine = { e -> onOptions { it + (SearchOpt.ENGINE to e.name) } },
+                            onSearchApps = onSearchApps,
+                        )
+                    }
+                }
                 .padding(start = 6.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -230,18 +240,45 @@ fun WebSearchWidget(
             Icon(Icons.Filled.Search, null, tint = onSurface, modifier = Modifier.padding(end = 10.dp).size(22.dp))
         }
     }
-    if (panel) {
-        SearchPanel(
-            o = o,
-            start = engine,
-            onEngine = { e -> onOptions { it + (SearchOpt.ENGINE to e.name) } },
-            onSearchApps = {
-                panel = false
-                onSearchApps()
-            },
-            onClose = { panel = false },
-        )
+}
+
+/** What the search panel needs; set by a search bar, shown by [SearchPanelHost] in the launcher. */
+class SearchPanelArgs(
+    val o: Map<String, String>,
+    val start: SearchEngine,
+    val onEngine: (SearchEngine) -> Unit,
+    val onSearchApps: () -> Unit,
+)
+
+object SearchPanelRequest {
+    var current by mutableStateOf<SearchPanelArgs?>(null)
+}
+
+/**
+ * Shows the search panel when a search bar asks for it. Lives at the top of the launcher's own
+ * window, which moves content above the keyboard properly (a separate dialog window didn't).
+ */
+@Composable
+fun SearchPanelHost() {
+    val args = SearchPanelRequest.current ?: return
+    val close = { SearchPanelRequest.current = null }
+    BackHandler(onBack = close)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) SearchPanelRequest.current = null }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
+    SearchPanel(
+        o = args.o,
+        start = args.start,
+        onEngine = args.onEngine,
+        onSearchApps = {
+            close()
+            args.onSearchApps()
+        },
+        onClose = close,
+    )
 }
 
 /**
@@ -275,18 +312,12 @@ private fun SearchPanel(
         onClose()
     }
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        (LocalView.current.parent as? DialogWindowProvider)?.window?.let { w ->
-            SideEffect {
-                w.setDimAmount(0.35f)
-                w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            }
-        }
+    run {
         Box(
-            Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.35f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Surface(
