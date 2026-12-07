@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -336,17 +337,23 @@ private fun ListWidgetRow(
     val s = LocalActions.current.app.settings
     val store = LocalActions.current.app.home
     var menu by remember { mutableStateOf(false) }
-    val size = item.options["list_h"] ?: "M"
+    val context = LocalContext.current
+    val size = item.options["list_h"] ?: "AUTO"
+    val style = item.style ?: globalStyle
     val height = when (size) {
         "S" -> 110.dp
+        "M" -> 200.dp
         "L" -> 320.dp
-        else -> 200.dp
+        else -> remember(item) { listAutoHeight(context, item) } + (style.margin * 2).dp
     }
     val key = "w:${item.id}"
-    Box(modifier.fillMaxWidth().padding(end = 8.dp, top = 6.dp, bottom = 6.dp)) {
-        HomeWidgetContent(item, item.style ?: globalStyle, callbacks, onLongPress = { menu = true }, modifier = Modifier.fillMaxWidth().height(height))
+    // Line the widget's edge up with the app icons below (rows are inset 8 dp), and use the
+    // same spacing as the app rows.
+    val inset = (8 - style.margin).coerceAtLeast(0).dp
+    Box(modifier.fillMaxWidth().padding(start = inset, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+        HomeWidgetContent(item, style, callbacks, onLongPress = { menu = true }, modifier = Modifier.fillMaxWidth().height(height))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            listOf("S" to "Small", "M" to "Medium", "L" to "Large").forEach { (k, name) ->
+            listOf("AUTO" to "Fit content", "S" to "Small", "M" to "Medium", "L" to "Large").forEach { (k, name) ->
                 DropdownMenuItem(
                     text = { Text(if (k == size) "$name \u2713" else name) },
                     onClick = { menu = false; store.updateOptions(item.id) { it + ("list_h" to k) } },
@@ -361,6 +368,40 @@ private fun ListWidgetRow(
             DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; callbacks.onRemove(item) })
         }
     }
+}
+
+/**
+ * How tall a widget naturally is in the list: built-ins by what they show (a search bar is just
+ * the bar), other apps' widgets by the minimum height they ask for.
+ */
+private fun listAutoHeight(context: android.content.Context, item: HomeItem): Dp {
+    fun builtin(i: HomeItem): Dp = when (i.builtin) {
+        com.pridgey.homeslice.home.Builtin.SEARCH -> when (i.options[com.pridgey.homeslice.widgets.SearchOpt.HEIGHT]) {
+            "S" -> 44.dp
+            "L", "FILL" -> 64.dp
+            else -> 52.dp
+        }
+        com.pridgey.homeslice.home.Builtin.CLOCK -> 132.dp
+        com.pridgey.homeslice.home.Builtin.WEATHER -> 150.dp
+        com.pridgey.homeslice.home.Builtin.AGENDA -> 190.dp
+        com.pridgey.homeslice.home.Builtin.PHOTO -> 220.dp
+        com.pridgey.homeslice.home.Builtin.NOTE -> 150.dp
+        com.pridgey.homeslice.home.Builtin.BATTERY -> 110.dp
+        null -> 150.dp
+    }
+    fun appWidget(i: HomeItem): Dp {
+        val info = android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(i.widgetId) ?: return 150.dp
+        val density = context.resources.displayMetrics.density
+        val minPx = if (info.minHeight > 0) info.minHeight else info.minResizeHeight
+        return (minPx / density + 16f).coerceIn(90f, 360f).dp
+    }
+    fun of(i: HomeItem): Dp = when (i.type) {
+        ItemType.BUILTIN -> builtin(i)
+        ItemType.WIDGET -> appWidget(i)
+        ItemType.STACK -> i.children.maxOfOrNull { of(it) } ?: 150.dp
+        ItemType.APP -> 0.dp
+    }
+    return of(item)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
