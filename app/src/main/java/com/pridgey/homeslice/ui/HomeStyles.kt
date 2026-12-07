@@ -1,6 +1,18 @@
 package com.pridgey.homeslice.ui
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -129,9 +141,10 @@ private fun rememberOpener(): (AppEntry, LayoutCoordinates?) -> Unit {
 // =====================================================================================
 
 /**
- * A calm list of favourite apps in large text, with a clock on top. The letter rail on the right
- * reaches every app: slide down it, and the apps for that letter pop out beside your finger;
- * slide across onto one and let go to open it. Tapping a letter keeps its apps open.
+ * A calm list of favourite apps in large text, with a clock on top, in the style of Niagara.
+ * Touching the letter strip on the right turns the favourites into the full A–Z list of apps and
+ * scrolls it to the letter under your finger; the letters swell in a wave as you slide. Back
+ * (or leaving home) returns to the favourites.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -143,68 +156,182 @@ fun ListHome(
     modifier: Modifier = Modifier,
 ) {
     val s = LocalActions.current.app.settings
-    val home = LocalActions.current.app.home
     val showIcons by s.listIcons.state.collectAsStateWithLifecycle()
     val textSize by s.listTextSize.state.collectAsStateWithLifecycle()
     val showClock by s.listClock.state.collectAsStateWithLifecycle()
     val hidden by s.hiddenApps.state.collectAsStateWithLifecycle()
-    val open = rememberOpener()
-    val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val style = when (textSize) {
         "M" -> MaterialTheme.typography.titleLarge
         "XL" -> MaterialTheme.typography.headlineMedium
         else -> MaterialTheme.typography.headlineSmall
     }
-    val all = remember(appsByKey, hidden) {
-        appsByKey.values.filter { it.key !in hidden }.sortedBy { it.label.lowercase() }
+    // Every app, grouped by first letter, flattened into list rows: a header then its apps.
+    val sections = remember(appsByKey, hidden) {
+        appsByKey.values.filter { it.key !in hidden }
+            .sortedBy { it.label.lowercase() }
+            .groupBy { a -> a.label.firstOrNull()?.uppercaseChar()?.takeIf { it.isLetter() } ?: '#' }
+            .toSortedMap(compareBy { if (it == '#') '~' else it })
+    }
+    val letters = remember(sections) { sections.keys.toList() }
+    val headerRow = remember(sections) {
+        var i = 0
+        sections.map { (l, apps) -> (l to i).also { i += 1 + apps.size } }.toMap()
+    }
+    var allMode by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    BackHandler(enabled = allMode) { allMode = false }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) allMode = false }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    // The letter of the first visible row, so the strip shows where the list is.
+    val visibleLetter by remember(headerRow) {
+        derivedStateOf {
+            val first = listState.firstVisibleItemIndex
+            headerRow.entries.lastOrNull { it.value <= first }?.key
+        }
     }
 
     Box(modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 56.dp)) {
-            if (showClock) ListClock()
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                itemsIndexed(favorites, key = { _, k -> k }) { index, key ->
-                    val entry = appsByKey[key] ?: return@itemsIndexed
-                    var menu by remember { mutableStateOf(false) }
+        AnimatedContent(
+            targetState = allMode,
+            transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 16 }) togetherWith fadeOut(tween(150)) },
+            label = "list-mode",
+            modifier = Modifier.fillMaxSize().padding(end = 52.dp),
+        ) { all ->
+            if (all) {
+                AllAppsList(sections, listState, showIcons, generation)
+            } else {
+                FavoritesList(profile, favorites, appsByKey, showIcons, showClock, style, generation)
+            }
+        }
+        WaveRail(
+            letters = letters,
+            highlight = if (allMode) visibleLetter else null,
+            onLetter = { l ->
+                allMode = true
+                headerRow[l]?.let { row -> scope.launch { runCatching { listState.scrollToItem(row) } } }
+            },
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FavoritesList(
+    profile: HomeProfile,
+    favorites: List<String>,
+    appsByKey: Map<String, AppEntry>,
+    showIcons: Boolean,
+    showClock: Boolean,
+    style: androidx.compose.ui.text.TextStyle,
+    generation: Int,
+) {
+    val s = LocalActions.current.app.settings
+    val home = LocalActions.current.app.home
+    val open = rememberOpener()
+    val view = LocalView.current
+    Column(Modifier.fillMaxSize().padding(start = 24.dp)) {
+        if (showClock) ListClock()
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+            itemsIndexed(favorites, key = { _, k -> k }) { index, key ->
+                val entry = appsByKey[key] ?: return@itemsIndexed
+                var menu by remember { mutableStateOf(false) }
+                var more by remember { mutableStateOf(false) }
+                val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                Box(Modifier.animateItem()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.large)
+                            .combinedClickable(onClick = { open(entry, coords[0]) }, onLongClick = { menu = true })
+                            .onGloballyPositioned { coords[0] = it }
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showIcons) {
+                            AppIcon(entry, 36.dp, generation)
+                            Spacer(Modifier.width(16.dp))
+                        }
+                        Text(entry.label, style = style.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, -1) })
+                        if (index < favorites.lastIndex) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, 1) })
+                        DropdownMenuItem(text = { Text("Remove from list") }, onClick = { menu = false; home.removeApp(key, profile) })
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Text("More options") }, onClick = { menu = false; more = true })
+                    }
+                    AppMenu(entry, more, onDismiss = { more = false }, source = LaunchSource(view, null))
+                }
+            }
+            if (favorites.isEmpty()) {
+                item {
+                    Text(
+                        "Touch the letters on the right to find any app, then long-press it and choose Add to home to list it here.",
+                        style = MaterialTheme.typography.bodyLarge.merge(OnWallpaperText),
+                        modifier = Modifier.padding(end = 16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AllAppsList(
+    sections: Map<Char, List<AppEntry>>,
+    state: androidx.compose.foundation.lazy.LazyListState,
+    showIcons: Boolean,
+    generation: Int,
+) {
+    val open = rememberOpener()
+    val view = LocalView.current
+    LazyColumn(
+        state = state,
+        modifier = Modifier.fillMaxSize().padding(start = 24.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 48.dp),
+    ) {
+        sections.forEach { (letter, apps) ->
+            item(key = "h$letter") {
+                Text(
+                    letter.toString(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp, start = 4.dp),
+                )
+            }
+            apps.forEach { entry ->
+                item(key = entry.key) {
                     var more by remember { mutableStateOf(false) }
                     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
                     Box {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .combinedClickable(onClick = { open(entry, coords[0]) }, onLongClick = { menu = true })
+                                .clip(MaterialTheme.shapes.large)
+                                .combinedClickable(onClick = { open(entry, coords[0]) }, onLongClick = { more = true })
                                 .onGloballyPositioned { coords[0] = it }
-                                .padding(vertical = 10.dp),
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (showIcons) {
-                                AppIcon(entry, 34.dp, generation)
-                                Spacer(Modifier.width(16.dp))
+                                AppIcon(entry, 32.dp, generation)
+                                Spacer(Modifier.width(14.dp))
                             }
-                            Text(entry.label, style = style.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            if (index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, -1) })
-                            if (index < favorites.lastIndex) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, 1) })
-                            DropdownMenuItem(text = { Text("Remove from list") }, onClick = { menu = false; home.removeApp(key, profile) })
-                            HorizontalDivider()
-                            DropdownMenuItem(text = { Text("More options") }, onClick = { menu = false; more = true })
+                            Text(entry.label, style = MaterialTheme.typography.titleLarge.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         AppMenu(entry, more, onDismiss = { more = false }, source = LaunchSource(view, null))
                     }
                 }
-                if (favorites.isEmpty()) {
-                    item {
-                        Text(
-                            "Long-press apps in the drawer and add them to home to list them here.",
-                            style = MaterialTheme.typography.bodyLarge.merge(OnWallpaperText),
-                        )
-                    }
-                }
             }
         }
-        LetterRail(all, generation, open, Modifier.align(Alignment.CenterEnd))
     }
 }
 
@@ -219,13 +346,14 @@ private fun ListClock() {
     }
     Column(
         Modifier
-            .padding(top = 24.dp, bottom = 8.dp)
-            .clip(MaterialTheme.shapes.medium)
+            .padding(top = 28.dp, bottom = 12.dp)
+            .clip(MaterialTheme.shapes.large)
             .clickable {
                 runCatching {
                     context.startActivity(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
-            },
+            }
+            .padding(4.dp),
     ) {
         val is24 = android.text.format.DateFormat.is24HourFormat(context)
         Text(
@@ -240,154 +368,77 @@ private fun ListClock() {
     }
 }
 
-/** The A–Z rail and the pop-out list of apps for the letter under your finger. */
+/**
+ * The A–Z strip. Letters near your finger swell and lean out in a wave; the letter under it is
+ * reported as you slide (with a tick), and a tap reports it too.
+ */
 @Composable
-private fun LetterRail(
-    apps: List<AppEntry>,
-    generation: Int,
-    open: (AppEntry, LayoutCoordinates?) -> Unit,
+private fun WaveRail(
+    letters: List<Char>,
+    highlight: Char?,
+    onLetter: (Char) -> Unit,
     modifier: Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val groups = remember(apps) {
-        apps.groupBy { a -> a.label.firstOrNull()?.uppercaseChar()?.takeIf { it.isLetter() } ?: '#' }.toSortedMap(compareBy { if (it == '#') '~' else it })
-    }
-    val letters = groups.keys.toList()
-    var letter by remember { mutableStateOf<Char?>(null) }
-    var sticky by remember { mutableStateOf(false) }
-    var hover by remember { mutableIntStateOf(-1) }
+    var touchY by remember { mutableStateOf<Float?>(null) }
     var railHeight by remember { mutableIntStateOf(1) }
-    var letterY by remember { mutableStateOf(0f) }
-    val rowPx = with(density) { 48.dp.toPx() }
-    val panelGapPx = with(density) { 12.dp.toPx() }
-    val shown = letter?.let { groups[it] }.orEmpty().take(8)
-    val panelTop = (letterY - shown.size * rowPx / 2).coerceIn(0f, (railHeight - shown.size * rowPx).coerceAtLeast(0f))
+    var current by remember { mutableStateOf<Char?>(null) }
+    val reach = with(density) { 36.dp.toPx() }
+    val report by androidx.compose.runtime.rememberUpdatedState(onLetter)
 
-    fun letterAt(y: Float): Char? = letters.getOrNull(((y / railHeight) * letters.size).toInt().coerceIn(0, letters.lastIndex))
+    fun letterAt(y: Float): Char? =
+        letters.getOrNull(((y / railHeight) * letters.size).toInt().coerceIn(0, (letters.size - 1).coerceAtLeast(0)))
 
-    // Wide enough to hold the pop-out list, so it can be touched; empty space passes touches on.
-    Box(modifier.fillMaxHeight(0.8f).width(300.dp)) {
-        if (sticky && letter != null) {
-            // A tap outside closes a list that a tap left open.
-            Box(
-                Modifier.matchParentSize().clickable(
-                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                    indication = null,
-                ) {
-                    letter = null
-                    sticky = false
-                },
-            )
-        }
-        // The pop-out list, to the left of the rail.
-        if (letter != null && shown.isNotEmpty()) {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = (-44).dp, y = with(density) { panelTop.toDp() })
-                    .width(240.dp),
-            ) {
-                Column {
-                    shown.forEachIndexed { i, entry ->
-                        val coords = remember(entry.key) { arrayOfNulls<LayoutCoordinates>(1) }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .background(if (i == hover) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
-                                .clickable {
-                                    letter = null
-                                    sticky = false
-                                    open(entry, coords[0])
-                                }
-                                .onGloballyPositioned { coords[0] = it }
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppIcon(entry, 28.dp, generation)
-                            Spacer(Modifier.width(12.dp))
-                            Text(entry.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Box(
+        modifier
+            .fillMaxHeight(0.82f)
+            .width(48.dp)
+            .onGloballyPositioned { railHeight = it.size.height.coerceAtLeast(1) }
+            .pointerInput(letters) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    fun at(y: Float) {
+                        touchY = y
+                        val l = letterAt(y) ?: return
+                        if (l != current) {
+                            current = l
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            report(l)
                         }
                     }
+                    at(down.position.y)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        change.consume()
+                        at(change.position.y)
+                    }
+                    touchY = null
+                    current = null
                 }
-            }
-        }
-        // The rail.
-        Column(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .width(36.dp)
-                .fillMaxHeight()
-                .onGloballyPositioned { railHeight = it.size.height.coerceAtLeast(1) }
-                .pointerInput(letters) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        sticky = false
-                        var moved = false
-                        var last = down.position
-                        fun update(p: Offset) {
-                            val l = letterAt(p.y)
-                            if (p.x >= -panelGapPx) {
-                                // On the rail: pick a letter.
-                                if (l != letter) {
-                                    letter = l
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                letterY = p.y
-                                hover = -1
-                            } else {
-                                // Slid across into the list: pick an app.
-                                val count = groups[letter]?.take(8)?.size ?: 0
-                                val top = (letterY - count * rowPx / 2).coerceIn(0f, (railHeight - count * rowPx).coerceAtLeast(0f))
-                                val h = ((p.y - top) / rowPx).toInt()
-                                val next = if (h in 0 until count) h else -1
-                                if (next != hover && next >= 0) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                hover = next
-                            }
-                        }
-                        update(down.position)
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
-                            last = change.position
-                            change.consume()
-                            update(change.position)
-                        }
-                        val target = letter?.let { groups[it] }?.take(8)?.getOrNull(hover)
-                        when {
-                            target != null -> {
-                                letter = null
-                                hover = -1
-                                open(target, null)
-                            }
-                            !moved -> sticky = true // a tap keeps the list open
-                            else -> {
-                                letter = null
-                                hover = -1
-                            }
-                        }
-                        if (last.x < -panelGapPx && target == null && moved) letter = null
-                    }
-                },
-            verticalArrangement = Arrangement.SpaceEvenly,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            letters.forEach { l ->
-                val active = l == letter
+            },
+    ) {
+        val step = railHeight.toFloat() / letters.size.coerceAtLeast(1)
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
+            letters.forEachIndexed { i, l ->
+                val y = touchY
+                val wave = if (y == null) 0f else {
+                    val d = (y - (i + 0.5f) * step) / (step * 2.6f)
+                    kotlin.math.exp(-(d * d))
+                }
+                val active = l == current || (touchY == null && l == highlight)
                 Text(
                     l.toString(),
                     style = MaterialTheme.typography.labelMedium.merge(OnWallpaperText),
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    color = if (active) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     modifier = Modifier.graphicsLayer {
-                        val k = if (active) 1.6f else 1f
+                        val k = 1f + 1.3f * wave
                         scaleX = k
                         scaleY = k
-                        translationX = if (active) -12f else 0f
+                        translationX = -reach * wave
                     },
                 )
             }

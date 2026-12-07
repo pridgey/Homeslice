@@ -1,6 +1,36 @@
 package com.pridgey.homeslice.ui
 
 import android.graphics.Paint
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.AccountBox
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,6 +84,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+/** The pages of settings. */
+enum class SettingsPage(val title: String, val icon: ImageVector) {
+    HOME("Home screen", Icons.Filled.Home),
+    FOLD("Folded & unfolded", Icons.Filled.Phone),
+    WALLPAPER("Wallpaper", Icons.Filled.Star),
+    WIDGETS("Widgets", Icons.Filled.AccountBox),
+    ICONS("Icons", Icons.Filled.Face),
+    DRAWER("App drawer", Icons.AutoMirrored.Filled.List),
+    GESTURES("Gestures & navigation", Icons.Filled.ThumbUp),
+    ADVANCED("Advanced", Icons.Filled.Build),
+}
+
+/**
+ * Settings: a main page of categories, each with a summary of what's set, opening a page of
+ * grouped options. Back goes from a page to the main page, then closes.
+ */
 @Composable
 fun SettingsScreen(
     apps: List<AppEntry>,
@@ -61,128 +107,254 @@ fun SettingsScreen(
     onEditHome: () -> Unit,
     onOpenDebug: () -> Unit,
     onClose: () -> Unit,
+    startPage: SettingsPage? = null,
 ) {
     val app = LocalActions.current.app
     val s = app.settings
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(12.dp),
-        shape = MaterialTheme.shapes.extraLarge,
-        tonalElevation = 6.dp,
-    ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Homeslice settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = onClose) { Text("Close") }
+    var page by remember { mutableStateOf(startPage) }
+    BackHandler(enabled = page != null && startPage == null) { page = null }
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                val forward = targetState != null
+                (slideInHorizontally(tween(260)) { w -> if (forward) w / 4 else -w / 4 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(260)) { w -> if (forward) -w / 4 else w / 4 } + fadeOut(tween(160)))
+            },
+            label = "settings-page",
+        ) { current ->
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                // Top bar
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { if (current == null || startPage != null) onClose() else page = null }) {
+                        Icon(if (current == null) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Text(
+                        current?.title ?: "Settings",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(start = 4.dp).weight(1f),
+                    )
+                }
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 24.dp)
+                        .widthIn(max = 760.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    when (current) {
+                        null -> SettingsHome(s) { page = it }
+                        SettingsPage.HOME -> HomePage(s, onEditHome)
+                        SettingsPage.FOLD -> FoldPage(s)
+                        SettingsPage.WALLPAPER -> Group(null) { WallpaperSettings(s) }
+                        SettingsPage.WIDGETS -> WidgetsPage(s)
+                        SettingsPage.ICONS -> IconsPage(s)
+                        SettingsPage.DRAWER -> Group(null) {
+                            SwitchRow("Find hidden apps in search", "Hidden apps stay out of the list but still show up when you search", s.hiddenInSearch)
+                            HiddenApps(s, apps, generation)
+                        }
+                        SettingsPage.GESTURES -> Group(null) { GestureSettings(s) }
+                        SettingsPage.ADVANCED -> AdvancedPage(onOpenDebug)
+                    }
+                }
             }
-
-            Section("Icons")
-            IconPackPicker(s)
-            Label("Shape")
-            ShapePicker(s)
-            SwitchRow("Themed icons", "Monochrome icons tinted to your wallpaper, for apps that provide one", s.themedIcons)
-            SwitchRow("Match legacy icons", "Put older, non-adaptive icons on a shaped background", s.wrapLegacyIcons)
-            IconSizeRow(s)
-            SwitchRow("Labels on home", null, s.homeLabels)
-            SwitchRow("Labels in app drawer", null, s.drawerLabels)
-
-            Section("Folded and unfolded homes")
-            ChoiceRow(
-                s.homeMode,
-                listOf(
-                    "SEPARATE" to ("Separate homes" to "One layout for the cover screen, another for the inner screen"),
-                    "MIRRORED" to ("Same home everywhere" to "The folded home is used on both screens; your unfolded layout is kept for later"),
-                ),
-            )
-            val mode by s.homeMode.state.collectAsStateWithLifecycle()
-            if (mode == "SEPARATE") {
-                SwitchRow("Add new items to both homes", "Apps and widgets you add appear on both; removing only affects the home you're on", s.syncAdds)
-                Label("When the launcher has half the inner screen")
-                ChoiceRow(
-                    s.sideLayout,
-                    listOf(
-                        "FOLDED" to ("Show the folded home" to "Fits a phone-shaped half best"),
-                        "MINI" to ("Show a mini unfolded home" to "Your unfolded layout, scaled down to fit"),
-                    ),
-                )
-                CopyLayoutButtons()
-            }
-            UnfoldAnimationSettings(s)
-
-            Section("Wallpaper")
-            WallpaperSettings(s)
-
-            Section("Home style")
-            val styles = listOf(
-                "GRID" to ("Grid" to "Apps and widgets on a grid"),
-                "LIST" to ("List" to "Favourite apps in big text, with a letter rail for everything else"),
-                "TILES" to ("Tiles" to "Flat squared tiles in three sizes, with live clock, calendar and photos"),
-            )
-            Label("Unfolded home")
-            ChoiceRow(s.homeStyleWide, styles)
-            Label("Folded home")
-            ChoiceRow(s.homeStyleNarrow, styles)
-            Text(
-                "List and Tiles show the apps you've added to that home. Edit mode always shows the grid.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            val wideStyle by s.homeStyleWide.state.collectAsStateWithLifecycle()
-            val narrowStyle by s.homeStyleNarrow.state.collectAsStateWithLifecycle()
-            if (wideStyle == "LIST" || narrowStyle == "LIST") {
-                Label("List")
-                SwitchRow("Show app icons", null, s.listIcons)
-                SwitchRow("Show the clock", null, s.listClock)
-                ChoiceRow(s.listTextSize, listOf("M" to ("Medium text" to null), "L" to ("Large text" to null), "XL" to ("Extra large text" to null)))
-            }
-            if (wideStyle == "TILES" || narrowStyle == "TILES") {
-                Label("Tiles")
-                ChoiceRow(s.tileColor, listOf("ACCENT" to ("Accent colour" to "Solid tiles in your Material You colour"), "GLASS" to ("Glass" to "See-through tiles over your wallpaper")))
-                SwitchRow("Show names", null, s.tileLabels)
-                SwitchRow("Live tiles", "Clock, calendar and photo apps show the time, date and your wallpaper photos", s.tileLive)
-            }
-
-            Section("Home screen")
-            SwitchRow("Search bar", null, s.searchBar)
-            SwitchRow("Lock layout", "Stops long-press dragging; edit mode still works", s.lockLayout)
-            SwitchRow("Fine placement", "Snap to half cells when moving and resizing", s.subgrid)
-            SwitchRow("Allow overlapping", "Let widgets sit on top of each other; use Bring to front / Send to back", s.allowOverlap)
-            Label("Unfolded grid")
-            Stepper("Columns", s.wideColumns, 4..12)
-            Stepper("Rows", s.wideRows, 3..8)
-            Label("Folded grid")
-            Stepper("Columns", s.narrowColumns, 3..6)
-            Stepper("Rows", s.narrowRows, 4..9)
-            OutlinedButton(onClick = onEditHome) { Text("Edit home screen") }
-
-            Section("Widgets")
-            Text(
-                "Long-press any widget and choose Customize. With “Match all widgets” on, changes there restyle every widget at once.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedButton(onClick = { s.globalWidgetStyle.set("") }) { Text("Reset shared widget look") }
-
-            Section("App drawer")
-            SwitchRow("Find hidden apps in search", "Hidden apps stay out of the list but still show up when you search", s.hiddenInSearch)
-            HiddenApps(s, apps, generation)
-
-            Section("Gesture navigation")
-            GestureSettings(s)
-
-            Section("Advanced")
-            OutlinedButton(onClick = onOpenDebug) { Text("Debug and logs") }
-            Spacer(Modifier.height(16.dp))
         }
     }
+}
+
+/** The main page: a card per category with a short summary of the current setup. */
+@Composable
+private fun SettingsHome(s: LauncherSettings, open: (SettingsPage) -> Unit) {
+    val wide by s.homeStyleWide.state.collectAsStateWithLifecycle()
+    val narrow by s.homeStyleNarrow.state.collectAsStateWithLifecycle()
+    val mode by s.homeMode.state.collectAsStateWithLifecycle()
+    val wpMode by s.wallpaperMode.state.collectAsStateWithLifecycle()
+    val wpItems by s.wallpaperItems.state.collectAsStateWithLifecycle()
+    val pack by s.iconPack.state.collectAsStateWithLifecycle()
+    val shape by s.iconShape.state.collectAsStateWithLifecycle()
+    val gestures by s.gestureNav.state.collectAsStateWithLifecycle()
+    val hidden by s.hiddenApps.state.collectAsStateWithLifecycle()
+    fun styleName(v: String) = when (v) { "LIST" -> "List"; "TILES" -> "Tiles"; else -> "Grid" }
+    val summaries = mapOf(
+        SettingsPage.HOME to "Unfolded: ${styleName(wide)} · Folded: ${styleName(narrow)}",
+        SettingsPage.FOLD to if (mode == "MIRRORED") "Same home on both screens" else "Separate homes for each screen",
+        SettingsPage.WALLPAPER to if (wpMode == "OFF") "Using the phone's wallpaper" else {
+            val n = com.pridgey.homeslice.wallpaper.WallpaperPlaylist.parse(wpItems).size
+            if (n == 0) "Animated scene" else "$n in the playlist"
+        },
+        SettingsPage.WIDGETS to "Shared look, customizing, stacks",
+        SettingsPage.ICONS to (if (pack.isEmpty()) "System icons" else "Icon pack") + " · " + shape.lowercase().replaceFirstChar { it.uppercase() },
+        SettingsPage.DRAWER to if (hidden.isEmpty()) "No hidden apps" else "${hidden.size} hidden",
+        SettingsPage.GESTURES to if (gestures) "Homeslice gestures on" else "Off",
+        SettingsPage.ADVANCED to "Logs, window tracking, about",
+    )
+    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            SettingsPage.entries.forEachIndexed { i, p ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { open(p) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(p.icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(22.dp)) }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.title, style = MaterialTheme.typography.titleMedium)
+                        Text(summaries[p].orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (i < SettingsPage.entries.lastIndex) HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            }
+        }
+    }
+}
+
+/** A titled group of options on a rounded card. */
+@Composable
+private fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) {
+    Column {
+        if (title != null) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp, bottom = 6.dp, top = 8.dp),
+            )
+        }
+        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        }
+    }
+}
+
+@Composable
+private fun HomePage(s: LauncherSettings, onEditHome: () -> Unit) {
+    val styles = listOf(
+        "GRID" to ("Grid" to "Apps and widgets on a grid"),
+        "LIST" to ("List" to "Favourite apps in big text; the letter strip opens every app"),
+        "TILES" to ("Tiles" to "Flat squared tiles in three sizes, with live clock, calendar and photos"),
+    )
+    Group("Style") {
+        Label("Unfolded home")
+        ChoiceRow(s.homeStyleWide, styles)
+        Label("Folded home")
+        ChoiceRow(s.homeStyleNarrow, styles)
+        Hint("List and Tiles show the apps you've added to that home. Edit mode always shows the grid.")
+    }
+    val wideStyle by s.homeStyleWide.state.collectAsStateWithLifecycle()
+    val narrowStyle by s.homeStyleNarrow.state.collectAsStateWithLifecycle()
+    if (wideStyle == "LIST" || narrowStyle == "LIST") {
+        Group("List") {
+            SwitchRow("Show app icons", null, s.listIcons)
+            SwitchRow("Show the clock", null, s.listClock)
+            Label("Text size")
+            ChoiceRow(s.listTextSize, listOf("M" to ("Medium" to null), "L" to ("Large" to null), "XL" to ("Extra large" to null)))
+        }
+    }
+    if (wideStyle == "TILES" || narrowStyle == "TILES") {
+        Group("Tiles") {
+            ChoiceRow(s.tileColor, listOf("ACCENT" to ("Accent colour" to "Solid tiles in your Material You colour"), "GLASS" to ("Glass" to "See-through tiles over your wallpaper")))
+            SwitchRow("Show names", null, s.tileLabels)
+            SwitchRow("Live tiles", "Clock, calendar and photo apps show the time, date and your wallpaper photos", s.tileLive)
+        }
+    }
+    Group("Grid") {
+        SwitchRow("Search bar", "A search pill at the bottom of the home screen", s.searchBar)
+        SwitchRow("Lock layout", "Stops long-press dragging; edit mode still works", s.lockLayout)
+        SwitchRow("Fine placement", "Snap to half cells when moving and resizing", s.subgrid)
+        SwitchRow("Allow overlapping", "Let widgets sit on top of each other", s.allowOverlap)
+        Label("Unfolded grid")
+        Stepper("Columns", s.wideColumns, 4..12)
+        Stepper("Rows", s.wideRows, 3..8)
+        Label("Folded grid")
+        Stepper("Columns", s.narrowColumns, 3..6)
+        Stepper("Rows", s.narrowRows, 4..9)
+        Spacer(Modifier.height(4.dp))
+        FilledTonalButton(onClick = onEditHome) { Text("Edit home screen") }
+    }
+}
+
+@Composable
+private fun FoldPage(s: LauncherSettings) {
+    Group("Homes") {
+        ChoiceRow(
+            s.homeMode,
+            listOf(
+                "SEPARATE" to ("Separate homes" to "One layout for the cover screen, another for the inner screen"),
+                "MIRRORED" to ("Same home everywhere" to "The folded home on both screens; your unfolded layout is kept"),
+            ),
+        )
+    }
+    val mode by s.homeMode.state.collectAsStateWithLifecycle()
+    if (mode == "SEPARATE") {
+        Group("When the inner screen is shared") {
+            ChoiceRow(
+                s.sideLayout,
+                listOf(
+                    "FOLDED" to ("Show the folded home" to "Fits a phone-shaped half best"),
+                    "MINI" to ("Show a mini unfolded home" to "Your unfolded layout, scaled down to fit"),
+                ),
+            )
+        }
+        Group("Adding and copying") {
+            SwitchRow("Add new items to both homes", "Removing only affects the home you're on", s.syncAdds)
+            CopyLayoutButtons()
+        }
+    }
+    Group("Animation") { UnfoldAnimationSettings(s) }
+}
+
+@Composable
+private fun WidgetsPage(s: LauncherSettings) {
+    Group(null) {
+        Hint("Long-press any widget and choose Customize for its look and content. Turn on \u201cMatch all widgets\u201d there to restyle every widget at once.")
+        Hint("Stack widgets by choosing \u201cStack another widget here\u201d; swipe a stack to change page.")
+        OutlinedButton(onClick = { s.globalWidgetStyle.set("") }) { Text("Reset the shared widget look") }
+    }
+}
+
+@Composable
+private fun IconsPage(s: LauncherSettings) {
+    Group("Icon pack") { IconPackPicker(s) }
+    Group("Shape and style") {
+        ShapePicker(s)
+        SwitchRow("Themed icons", "Monochrome icons tinted to your colours, for apps that provide one", s.themedIcons)
+        SwitchRow("Match legacy icons", "Put older icons on a shaped background", s.wrapLegacyIcons)
+        IconSizeRow(s)
+    }
+    Group("Labels") {
+        SwitchRow("Labels on home", null, s.homeLabels)
+        SwitchRow("Labels in app drawer", null, s.drawerLabels)
+    }
+}
+
+@Composable
+private fun AdvancedPage(onOpenDebug: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+    Group("Troubleshooting") {
+        Hint("Window tracking, launches and gestures are logged here; save or share the log when something misbehaves.")
+        FilledTonalButton(onClick = onOpenDebug) { Text("Debug and logs") }
+    }
+    Group("About") {
+        Text("Homeslice $version", style = MaterialTheme.typography.bodyLarge)
+        Hint("A foldable-first launcher for the Xiaomi 18 Fold.")
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** Radio options for a text setting: value to (title, subtitle). */
@@ -226,14 +398,6 @@ private fun CopyLayoutButtons() {
 }
 
 @Composable
-private fun Section(title: String) {
-    Spacer(Modifier.height(8.dp))
-    HorizontalDivider()
-    Spacer(Modifier.height(8.dp))
-    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-}
-
-@Composable
 private fun Label(text: String) {
     Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
 }
@@ -263,9 +427,13 @@ private fun Stepper(title: String, pref: LauncherSettings.Pref<Int>, range: IntR
     val value by pref.state.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        OutlinedButton(onClick = { pref.set((value - 1).coerceIn(range)) }, enabled = value > range.first) { Text("−") }
-        Text("$value", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(48.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        OutlinedButton(onClick = { pref.set((value + 1).coerceIn(range)) }, enabled = value < range.last) { Text("+") }
+        FilledTonalIconButton(onClick = { pref.set((value - 1).coerceIn(range)) }, enabled = value > range.first) {
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Fewer")
+        }
+        Text("$value", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(44.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        FilledTonalIconButton(onClick = { pref.set((value + 1).coerceIn(range)) }, enabled = value < range.last) {
+            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "More")
+        }
     }
 }
 

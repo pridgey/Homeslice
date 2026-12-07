@@ -6,6 +6,11 @@ import android.graphics.Rect
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.VectorConverter
@@ -151,6 +156,7 @@ fun LauncherRoot(
     var focusSearchToken by remember { mutableIntStateOf(0) }
     var debugOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsStart by remember { mutableStateOf<SettingsPage?>(null) }
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     var editMode by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -544,6 +550,17 @@ fun LauncherRoot(
                             },
                             onSettings = {
                                 menuOpen = false
+                                settingsStart = null
+                                settingsOpen = true
+                            },
+                            onWallpaper = {
+                                menuOpen = false
+                                settingsStart = SettingsPage.WALLPAPER
+                                settingsOpen = true
+                            },
+                            onHomeStyle = {
+                                menuOpen = false
+                                settingsStart = SettingsPage.HOME
                                 settingsOpen = true
                             },
                         )
@@ -555,7 +572,11 @@ fun LauncherRoot(
                 DebugOverlay(plan = plan, windows = windows, ownPackage = view.context.packageName, serviceConnected = serviceConnected)
             }
 
-            if (settingsOpen) {
+            AnimatedVisibility(
+                visible = settingsOpen,
+                enter = slideInVertically(tween(280)) { it / 10 } + fadeIn(tween(220)),
+                exit = slideOutVertically(tween(220)) { it / 10 } + fadeOut(tween(180)),
+            ) {
                 SettingsScreen(
                     apps = apps,
                     generation = generation,
@@ -568,10 +589,15 @@ fun LauncherRoot(
                         debugOpen = true
                     },
                     onClose = { settingsOpen = false },
+                    startPage = settingsStart,
                 )
             }
 
-            if (pickerOpen) {
+            AnimatedVisibility(
+                visible = pickerOpen,
+                enter = slideInVertically(tween(280)) { it / 10 } + fadeIn(tween(220)),
+                exit = slideOutVertically(tween(220)) { it / 10 } + fadeOut(tween(180)),
+            ) {
                 WidgetPicker(
                     title = if (pickerStack != null) "Stack a widget" else "Add a widget",
                     onPickBuiltin = { builtin ->
@@ -589,8 +615,16 @@ fun LauncherRoot(
                 )
             }
 
-            customizing?.let { (id, child) ->
-                WidgetCustomizer(itemId = id, childId = child, onClose = { customizing = null })
+            val lastCustomizing = remember { arrayOfNulls<Pair<Long, Long?>>(1) }
+            customizing?.let { lastCustomizing[0] = it }
+            AnimatedVisibility(
+                visible = customizing != null,
+                enter = slideInVertically(tween(300)) { it / 3 } + fadeIn(tween(220)),
+                exit = slideOutVertically(tween(220)) { it / 3 } + fadeOut(tween(180)),
+            ) {
+                lastCustomizing[0]?.let { (id, child) ->
+                    WidgetCustomizer(itemId = id, childId = child, onClose = { customizing = null })
+                }
             }
 
             // The search bar's typing panel, above everything and above the keyboard.
@@ -620,6 +654,8 @@ private fun HomeMenu(
     onAddWidget: () -> Unit,
     onEditHome: () -> Unit,
     onSettings: () -> Unit,
+    onWallpaper: () -> Unit,
+    onHomeStyle: () -> Unit,
 ) {
     val context = LocalContext.current
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
@@ -646,6 +682,8 @@ private fun HomeMenu(
                     Column(Modifier.padding(vertical = 8.dp)) {
                         MenuRow(Icons.Filled.Add, "Add widget", onAddWidget)
                         MenuRow(Icons.Filled.Edit, "Edit home screen", onEditHome)
+                        MenuRow(Icons.Filled.Star, "Wallpapers", onWallpaper)
+                        MenuRow(Icons.AutoMirrored.Filled.List, "Home style", onHomeStyle)
                         MenuRow(Icons.Filled.Settings, "Homeslice settings", onSettings)
                         MenuRow(Icons.Filled.Home, "Default home app") {
                             onDismiss()
