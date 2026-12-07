@@ -247,10 +247,9 @@ private fun FavoritesList(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.large)
-                            .combinedClickable(onClick = { open(entry, coords[0]) }, onLongClick = { menu = true })
                             .onGloballyPositioned { coords[0] = it }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                            .pressable(onClick = { open(entry, coords[0]) }, onLongClick = { menu = true }, shape = MaterialTheme.shapes.large)
+                            .padding(vertical = 10.dp, horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (showIcons) {
@@ -315,10 +314,9 @@ private fun AllAppsList(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.large)
-                                .combinedClickable(onClick = { open(entry, coords[0]) }, onLongClick = { more = true })
                                 .onGloballyPositioned { coords[0] = it }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                                .pressable(onClick = { open(entry, coords[0]) }, onLongClick = { more = true }, shape = MaterialTheme.shapes.large)
+                                .padding(vertical = 8.dp, horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (showIcons) {
@@ -577,20 +575,42 @@ private fun Tile(
         else -> null
     }
     Box(modifier) {
+        // Live tiles flip between the app's icon and their live face now and then.
+        var flipped by remember { mutableStateOf(false) }
+        if (kind != null) {
+            LaunchedEffect(kind) {
+                delay(1_500L + (entry.key.hashCode() and 0xFFF))
+                while (true) {
+                    flipped = !flipped
+                    delay(if (flipped) 7_000L else 3_500L)
+                }
+            }
+        }
+        val flip by androidx.compose.animation.core.animateFloatAsState(
+            if (flipped) 180f else 0f,
+            androidx.compose.animation.core.tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            label = "tile-flip",
+        )
         Box(
             Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coords[0] = it }
+                .pressable(onClick = { open(entry, coords[0]) }, onLongClick = { menu = true }, pressedScale = 0.95f, tilt = true, highlight = Color.White.copy(alpha = 0.10f))
+                .graphicsLayer {
+                    rotationX = flip
+                    cameraDistance = 14f * density
+                }
                 .background(bg)
-                .then(if (!accent) Modifier.border(1.dp, Color.White.copy(alpha = 0.25f)) else Modifier)
-                .combinedClickable(onClick = { open(entry, coords[0]) }, onLongClick = { menu = true })
-                .onGloballyPositioned { coords[0] = it },
+                .then(if (!accent) Modifier.border(1.dp, Color.White.copy(alpha = 0.25f)) else Modifier),
         ) {
-            when (kind) {
-                "CLOCK" -> LiveClock(fg, Modifier.align(Alignment.Center))
-                "CALENDAR" -> LiveDate(fg, Modifier.align(Alignment.Center))
-                "PHOTOS" -> LivePhotos(Modifier.fillMaxSize())
-                else -> Box(Modifier.align(Alignment.Center)) { AppIcon(entry, if (size == "S") 34.dp else 52.dp, generation) }
-            }
+            val showLive = kind != null && flip > 90f
+            Box(Modifier.fillMaxSize().graphicsLayer { if (showLive) rotationX = 180f }) {
+                when {
+                    showLive && kind == "CLOCK" -> LiveClock(fg, Modifier.align(Alignment.Center))
+                    showLive && kind == "CALENDAR" -> LiveDate(fg, Modifier.align(Alignment.Center))
+                    showLive && kind == "PHOTOS" -> LivePhotos(Modifier.fillMaxSize())
+                    else -> Box(Modifier.align(Alignment.Center)) { AppIcon(entry, if (size == "S") 34.dp else 52.dp, generation) }
+                }
             if (label && size != "S") {
                 Text(
                     entry.label,
@@ -600,6 +620,7 @@ private fun Tile(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 )
+            }
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
