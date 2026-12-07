@@ -202,6 +202,7 @@ private fun SettingsHome(s: LauncherSettings, open: (SettingsPage) -> Unit) {
         SettingsPage.GESTURES to if (gestures) "Homeslice gestures on" else "Off",
         SettingsPage.ADVANCED to "Logs, window tracking, about",
     )
+    SetupCard()
     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(vertical = 6.dp)) {
             SettingsPage.entries.forEachIndexed { i, p ->
@@ -226,6 +227,54 @@ private fun SettingsHome(s: LauncherSettings, open: (SettingsPage) -> Unit) {
                 if (i < SettingsPage.entries.lastIndex) HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
+    }
+}
+
+/** Steps still missing for Homeslice to work fully; hidden once everything is set up. */
+@Composable
+private fun SetupCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val tracking by com.pridgey.homeslice.occlusion.OcclusionState.serviceConnected.collectAsStateWithLifecycle()
+    var isHome by remember { mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            isHome = runCatching {
+                context.getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_HOME)
+            }.getOrDefault(true)
+            kotlinx.coroutines.delay(1_500)
+        }
+    }
+    if (isHome && tracking) return
+    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Getting started", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (!isHome) {
+                SetupStep("Make Homeslice your home app", "So the Home gesture comes here", "Set") {
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_HOME_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+            }
+            if (!tracking) {
+                SetupStep("Turn on window tracking", "Lets Homeslice fit around side-by-side apps, and powers gestures", "Open") {
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupStep(title: String, detail: String, action: String, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+        }
+        Spacer(Modifier.width(12.dp))
+        FilledTonalButton(onClick = onClick) { Text(action) }
     }
 }
 
