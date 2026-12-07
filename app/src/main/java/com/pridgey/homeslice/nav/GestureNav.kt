@@ -416,6 +416,10 @@ class GestureNav(
         private var backArmed = false
         private var tracker: VelocityTracker? = null
         private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt() }
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        /** How far along the gesture is (0..1), and where, for on-screen feedback. */
+        private var progress = 0f
+        private var touchY = 0f
         private val hold = Runnable {
             if (mode == Mode.UP) {
                 holdArmed = true
@@ -428,11 +432,25 @@ class GestureNav(
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (edge != Edge.BOTTOM || !settings.gestureHandle.value) return
-            val w = 108 * density
-            val h = 4 * density
-            val r = RectF((width - w) / 2, height - h - 8 * density, (width + w) / 2, height - 8 * density)
-            canvas.drawRoundRect(r, h, h, pillPaint)
+            if (edge == Edge.BOTTOM) {
+                if (!settings.gestureHandle.value && progress == 0f) return
+                // The handle rises and widens a little as you swipe up.
+                val w = (108 + 36 * progress) * density
+                val h = 4 * density
+                val lift = 6 * density * progress
+                val r = RectF((width - w) / 2, height - h - 8 * density - lift, (width + w) / 2, height - 8 * density - lift)
+                pillPaint.alpha = (0x99 + (0x66 * progress)).toInt().coerceAtMost(0xFF)
+                canvas.drawRoundRect(r, h, h, pillPaint)
+                return
+            }
+            if (progress <= 0f) return
+            // A soft bar at the edge that brightens as a Back swipe gets going, full once armed.
+            val barW = 4 * density
+            val barH = (56 + 40 * progress) * density
+            val x = if (edge == Edge.LEFT) 2 * density else width - 2 * density - barW
+            val y = (touchY - barH / 2).coerceIn(0f, (height - barH).coerceAtLeast(0f))
+            glowPaint.color = android.graphics.Color.argb((60 + 195 * progress).toInt(), 255, 255, 255)
+            canvas.drawRoundRect(RectF(x, y, x + barW, y + barH), barW, barW, glowPaint)
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -452,6 +470,11 @@ class GestureNav(
                     tracker?.addMovement(e)
                     val dx = e.rawX - downX
                     val up = downY - e.rawY
+                    touchY = e.y
+                    if (edge == Edge.BOTTOM) {
+                        progress = (up / upDistance).coerceIn(0f, 1f)
+                        invalidate()
+                    }
                     when (edge) {
                         Edge.BOTTOM -> bottomMove(dx, up, e.rawX, e.rawY)
                         Edge.LEFT -> sideMove(dx, up)
@@ -518,6 +541,8 @@ class GestureNav(
         }
 
         private fun sideMove(inward: Float, up: Float) {
+            progress = (inward / backDistance).coerceIn(0f, 1f)
+            invalidate()
             if (!backArmed && inward > backDistance && inward > abs(up)) {
                 backArmed = true
                 tick()
@@ -527,6 +552,8 @@ class GestureNav(
         }
 
         private fun reset() {
+            progress = 0f
+            invalidate()
             handler.removeCallbacks(hold)
             tracker?.recycle()
             tracker = null

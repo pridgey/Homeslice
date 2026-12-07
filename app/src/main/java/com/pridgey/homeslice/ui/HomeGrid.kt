@@ -159,13 +159,23 @@ fun HomeGrid(
             )
         }
 
+        val gridHaptics = LocalHapticFeedback.current
+        val lastTarget = remember { arrayOfNulls<Cells>(1) }
+
         fun startDrag(item: HomeItem, resize: Boolean) {
             menuFor = null
+            lastTarget[0] = null
             drag = DragState(item.id, resize, 0f, 0f)
         }
 
         fun dragBy(amount: Offset) {
             drag = drag?.let { it.copy(dx = it.dx + amount.x, dy = it.dy + amount.y) }
+            // A light tick each time the drop spot moves to a new cell.
+            val d = drag ?: return
+            val item = items.firstOrNull { it.id == d.id } ?: return
+            val t = target(item, d)
+            if (lastTarget[0] != null && lastTarget[0] != t) gridHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            lastTarget[0] = t
         }
 
         fun drop(item: HomeItem) {
