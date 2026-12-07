@@ -183,7 +183,7 @@ fun HomeScreen(
                     when {
                         // Edit mode always shows the grid, where widgets and placement are managed.
                         !editMode && homeStyle == "LIST" ->
-                            ListHome(profile, Favorites.keys(items, favOrder), appsByKey, generation, m)
+                            ListHome(profile, Favorites.keys(items, favOrder), items, appsByKey, generation, globalStyle, callbacks, onAddWidget, m)
                         !editMode && homeStyle == "TILES" ->
                             TileHome(profile, Favorites.keys(items, favOrder), appsByKey, generation, m)
                         else -> HomeGrid(

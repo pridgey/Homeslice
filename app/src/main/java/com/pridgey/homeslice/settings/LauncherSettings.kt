@@ -137,6 +137,8 @@ class LauncherSettings(context: Context) {
     val favOrderNarrow = string("fav_order_narrow", "[]")
     val listIcons = bool("list_icons", true)
     val listTextSize = string("list_text_size", "L") // M | L | XL
+    /** Overall size of the list home: text, icons and spacing (pinch the list to change it too). */
+    val listScale = float("list_scale", 1f)
     val listClock = bool("list_clock", true)
     /** Tile sizes by app key (JSON object: key -> S | M | W). */
     val tileSizes = string("tile_sizes", "{}")

@@ -316,8 +316,13 @@ private fun HomePage(s: LauncherSettings, onEditHome: () -> Unit) {
         Group("List") {
             SwitchRow("Show app icons", null, s.listIcons)
             SwitchRow("Show the clock", null, s.listClock)
-            Label("Text size")
-            ChoiceRow(s.listTextSize, listOf("M" to ("Medium" to null), "L" to ("Large" to null), "XL" to ("Extra large" to null)))
+            val listScale by s.listScale.state.collectAsStateWithLifecycle()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Size", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text("${(listScale * 100).roundToInt()}%", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Slider(value = listScale, onValueChange = { s.listScale.set(it) }, valueRange = 0.6f..1.8f)
+            Hint("You can also pinch the list on your home screen to resize it.")
         }
     }
     if (wideStyle == "TILES" || narrowStyle == "TILES") {

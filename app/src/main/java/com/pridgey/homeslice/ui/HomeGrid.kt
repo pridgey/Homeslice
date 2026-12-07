@@ -301,6 +301,32 @@ fun HomeGrid(
 }
 
 /**
+ * One widget, stack or built-in widget outside the grid (the List home style): its frame and
+ * content, with long-press reported to [onLongPress].
+ */
+@Composable
+fun HomeWidgetContent(item: HomeItem, style: WidgetStyle, callbacks: GridCallbacks, onLongPress: () -> Unit, modifier: Modifier = Modifier) {
+    val store = LocalActions.current.app.home
+    Box(modifier) {
+        when (item.type) {
+            ItemType.WIDGET -> WidgetFrame(style) { AppWidgetItem(item.widgetId, style.scale, onLongPress = onLongPress) }
+            ItemType.BUILTIN -> WidgetFrame(style, Modifier.interceptLongPress(enabled = true, onLongPress = onLongPress)) {
+                BuiltinWidget(
+                    item = item,
+                    onOptions = { change -> store.updateOptions(item.id, change) },
+                    onConfigure = { callbacks.onCustomize(item.id, null) },
+                    onSearch = callbacks.onSearch,
+                )
+            }
+            ItemType.STACK -> WidgetFrame(style, Modifier.interceptLongPress(enabled = true, onLongPress = onLongPress)) {
+                StackContent(item = item, onPageChange = {}, onLongPress = onLongPress, callbacks = callbacks)
+            }
+            ItemType.APP -> Unit
+        }
+    }
+}
+
+/**
  * Notices a long press anywhere inside, even over buttons and text fields, without stealing
  * ordinary taps. After the long press it swallows the rest of the gesture so the child doesn't
  * also act on it.

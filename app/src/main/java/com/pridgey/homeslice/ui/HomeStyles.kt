@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -93,10 +94,12 @@ import java.util.Locale
 object Favorites {
     fun orderPref(s: LauncherSettings, profile: HomeProfile) = if (profile == HomeProfile.WIDE) s.favOrderWide else s.favOrderNarrow
 
+    /** App keys, plus "w:<id>" for widgets (the List style shows those too). */
     fun keys(items: List<HomeItem>, order: String): List<String> {
-        val pinned = items.filter { it.type == ItemType.APP && it.appKey != null }
+        val pinned = items
+            .filter { it.type != ItemType.APP || it.appKey != null }
             .sortedWith(compareBy({ it.y }, { it.x }))
-            .mapNotNull { it.appKey }
+            .map { if (it.type == ItemType.APP) it.appKey!! else "w:${it.id}" }
             .distinct()
         val saved = runCatching { JSONArray(order).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
         val rank = saved.withIndex().associate { it.value to it.index }
@@ -151,21 +154,25 @@ private fun rememberOpener(): (AppEntry, LayoutCoordinates?) -> Unit {
 fun ListHome(
     profile: HomeProfile,
     favorites: List<String>,
+    items: List<HomeItem>,
     appsByKey: Map<String, AppEntry>,
     generation: Int,
+    globalStyle: com.pridgey.homeslice.widgets.WidgetStyle,
+    callbacks: GridCallbacks,
+    onAddWidget: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val s = LocalActions.current.app.settings
     val showIcons by s.listIcons.state.collectAsStateWithLifecycle()
-    val textSize by s.listTextSize.state.collectAsStateWithLifecycle()
+    val savedScale by s.listScale.state.collectAsStateWithLifecycle()
     val showClock by s.listClock.state.collectAsStateWithLifecycle()
     val hidden by s.hiddenApps.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val style = when (textSize) {
-        "M" -> MaterialTheme.typography.titleLarge
-        "XL" -> MaterialTheme.typography.headlineMedium
-        else -> MaterialTheme.typography.headlineSmall
-    }
+    // Pinching the list resizes it live; the size is saved when you let go.
+    var liveScale by remember(savedScale) { mutableStateOf(savedScale) }
+    val scale = liveScale.coerceIn(0.6f, 1.8f)
+    val base = MaterialTheme.typography.headlineSmall
+    val style = base.copy(fontSize = base.fontSize * scale, lineHeight = base.lineHeight * scale)
     // Every app, grouped by first letter, flattened into list rows: a header then its apps.
     val sections = remember(appsByKey, hidden) {
         appsByKey.values.filter { it.key !in hidden }
@@ -205,7 +212,27 @@ fun ListHome(
             if (all) {
                 AllAppsList(sections, listState, showIcons, generation)
             } else {
-                FavoritesList(profile, favorites, appsByKey, showIcons, showClock, style, generation)
+                FavoritesList(
+                    profile, favorites, items, appsByKey, showIcons, showClock, style, scale, generation, globalStyle, callbacks, onAddWidget,
+                    Modifier.pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var pinched = false
+                            do {
+                                val event = awaitPointerEvent()
+                                if (event.changes.count { it.pressed } >= 2) {
+                                    val zoom = event.calculateZoom()
+                                    if (zoom != 1f) {
+                                        liveScale = (liveScale * zoom).coerceIn(0.6f, 1.8f)
+                                        pinched = true
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                            if (pinched) s.listScale.set(liveScale)
+                        }
+                    },
+                )
             }
         }
         WaveRail(
@@ -225,20 +252,32 @@ fun ListHome(
 private fun FavoritesList(
     profile: HomeProfile,
     favorites: List<String>,
+    items: List<HomeItem>,
     appsByKey: Map<String, AppEntry>,
     showIcons: Boolean,
     showClock: Boolean,
     style: androidx.compose.ui.text.TextStyle,
+    scale: Float,
     generation: Int,
+    globalStyle: com.pridgey.homeslice.widgets.WidgetStyle,
+    callbacks: GridCallbacks,
+    onAddWidget: () -> Unit,
+    modifier: Modifier,
 ) {
     val s = LocalActions.current.app.settings
     val home = LocalActions.current.app.home
     val open = rememberOpener()
     val view = LocalView.current
-    Column(Modifier.fillMaxSize().padding(start = 24.dp)) {
+    val byId = remember(items) { items.associateBy { "w:${it.id}" } }
+    Column(modifier.fillMaxSize().padding(start = 24.dp)) {
         if (showClock) ListClock()
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
             itemsIndexed(favorites, key = { _, k -> k }) { index, key ->
+                val widget = byId[key]
+                if (widget != null) {
+                    ListWidgetRow(profile, widget, index, favorites, globalStyle, callbacks, onAddWidget, Modifier.animateItem())
+                    return@itemsIndexed
+                }
                 val entry = appsByKey[key] ?: return@itemsIndexed
                 var menu by remember { mutableStateOf(false) }
                 var more by remember { mutableStateOf(false) }
@@ -249,12 +288,12 @@ private fun FavoritesList(
                             .fillMaxWidth()
                             .onGloballyPositioned { coords[0] = it }
                             .pressable(onClick = { open(entry, coords[0]) }, onLongClick = { menu = true }, shape = MaterialTheme.shapes.large)
-                            .padding(vertical = 10.dp, horizontal = 8.dp),
+                            .padding(vertical = 10.dp * scale, horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (showIcons) {
-                            AppIcon(entry, 36.dp, generation)
-                            Spacer(Modifier.width(16.dp))
+                            AppIcon(entry, 36.dp * scale, generation)
+                            Spacer(Modifier.width(16.dp * scale))
                         }
                         Text(entry.label, style = style.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -262,6 +301,7 @@ private fun FavoritesList(
                         if (index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, -1) })
                         if (index < favorites.lastIndex) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, 1) })
                         DropdownMenuItem(text = { Text("Remove from list") }, onClick = { menu = false; home.removeApp(key, profile) })
+                        DropdownMenuItem(text = { Text("Add widget") }, onClick = { menu = false; onAddWidget() })
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text("More options") }, onClick = { menu = false; more = true })
                     }
@@ -271,12 +311,54 @@ private fun FavoritesList(
             if (favorites.isEmpty()) {
                 item {
                     Text(
-                        "Touch the letters on the right to find any app, then long-press it and choose Add to home to list it here.",
+                        "Touch the letters on the right to find any app, then long-press it and choose Add to home to list it here. Long-press empty space to add widgets.",
                         style = MaterialTheme.typography.bodyLarge.merge(OnWallpaperText),
                         modifier = Modifier.padding(end = 16.dp),
                     )
                 }
             }
+        }
+    }
+}
+
+/** A widget in the list: shown at the height you pick, with its own long-press menu. */
+@Composable
+private fun ListWidgetRow(
+    profile: HomeProfile,
+    item: HomeItem,
+    index: Int,
+    favorites: List<String>,
+    globalStyle: com.pridgey.homeslice.widgets.WidgetStyle,
+    callbacks: GridCallbacks,
+    onAddWidget: () -> Unit,
+    modifier: Modifier,
+) {
+    val s = LocalActions.current.app.settings
+    val store = LocalActions.current.app.home
+    var menu by remember { mutableStateOf(false) }
+    val size = item.options["list_h"] ?: "M"
+    val height = when (size) {
+        "S" -> 110.dp
+        "L" -> 320.dp
+        else -> 200.dp
+    }
+    val key = "w:${item.id}"
+    Box(modifier.fillMaxWidth().padding(end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+        HomeWidgetContent(item, item.style ?: globalStyle, callbacks, onLongPress = { menu = true }, modifier = Modifier.fillMaxWidth().height(height))
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            listOf("S" to "Small", "M" to "Medium", "L" to "Large").forEach { (k, name) ->
+                DropdownMenuItem(
+                    text = { Text(if (k == size) "$name \u2713" else name) },
+                    onClick = { menu = false; store.updateOptions(item.id) { it + ("list_h" to k) } },
+                )
+            }
+            HorizontalDivider()
+            if (index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, -1) })
+            if (index < favorites.lastIndex) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, 1) })
+            DropdownMenuItem(text = { Text("Customize") }, onClick = { menu = false; callbacks.onCustomize(item.id, null) })
+            DropdownMenuItem(text = { Text("Stack another widget here") }, onClick = { menu = false; callbacks.onAddToStack(item.id) })
+            DropdownMenuItem(text = { Text("Add widget") }, onClick = { menu = false; onAddWidget() })
+            DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; callbacks.onRemove(item) })
         }
     }
 }
