@@ -120,6 +120,36 @@ fun SettingsScreen(
             Section("Wallpaper")
             WallpaperSettings(s)
 
+            Section("Home style")
+            val styles = listOf(
+                "GRID" to ("Grid" to "Apps and widgets on a grid"),
+                "LIST" to ("List" to "Favourite apps in big text, with a letter rail for everything else"),
+                "TILES" to ("Tiles" to "Flat squared tiles in three sizes, with live clock, calendar and photos"),
+            )
+            Label("Unfolded home")
+            ChoiceRow(s.homeStyleWide, styles)
+            Label("Folded home")
+            ChoiceRow(s.homeStyleNarrow, styles)
+            Text(
+                "List and Tiles show the apps you've added to that home. Edit mode always shows the grid.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val wideStyle by s.homeStyleWide.state.collectAsStateWithLifecycle()
+            val narrowStyle by s.homeStyleNarrow.state.collectAsStateWithLifecycle()
+            if (wideStyle == "LIST" || narrowStyle == "LIST") {
+                Label("List")
+                SwitchRow("Show app icons", null, s.listIcons)
+                SwitchRow("Show the clock", null, s.listClock)
+                ChoiceRow(s.listTextSize, listOf("M" to ("Medium text" to null), "L" to ("Large text" to null), "XL" to ("Extra large text" to null)))
+            }
+            if (wideStyle == "TILES" || narrowStyle == "TILES") {
+                Label("Tiles")
+                ChoiceRow(s.tileColor, listOf("ACCENT" to ("Accent colour" to "Solid tiles in your Material You colour"), "GLASS" to ("Glass" to "See-through tiles over your wallpaper")))
+                SwitchRow("Show names", null, s.tileLabels)
+                SwitchRow("Live tiles", "Clock, calendar and photo apps show the time, date and your wallpaper photos", s.tileLive)
+            }
+
             Section("Home screen")
             SwitchRow("Search bar", null, s.searchBar)
             SwitchRow("Lock layout", "Stops long-press dragging; edit mode still works", s.lockLayout)

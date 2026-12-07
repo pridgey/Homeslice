@@ -129,6 +129,21 @@ class LauncherSettings(context: Context) {
     /** When the wallpaper last changed (epoch ms, as text). */
     val wallpaperChangedAt = string("wallpaper_changed_at", "0")
 
+    // Home styles: GRID | LIST | TILES, per home
+    val homeStyleWide = string("home_style_wide", "GRID")
+    val homeStyleNarrow = string("home_style_narrow", "GRID")
+    /** Order of favourite apps in the list and tile styles (JSON array of app keys). */
+    val favOrderWide = string("fav_order_wide", "[]")
+    val favOrderNarrow = string("fav_order_narrow", "[]")
+    val listIcons = bool("list_icons", true)
+    val listTextSize = string("list_text_size", "L") // M | L | XL
+    val listClock = bool("list_clock", true)
+    /** Tile sizes by app key (JSON object: key -> S | M | W). */
+    val tileSizes = string("tile_sizes", "{}")
+    val tileColor = string("tile_color", "ACCENT") // ACCENT | GLASS
+    val tileLabels = bool("tile_labels", true)
+    val tileLive = bool("tile_live", true)
+
     // Unfold animation
     val unfoldAnimation = string("unfold_animation", "BLOOM") // BLOOM | OFF
     val unfoldSpeed = string("unfold_speed", "NORMAL")       // FAST | NORMAL | SLOW

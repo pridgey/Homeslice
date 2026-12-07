@@ -107,6 +107,10 @@ fun HomeScreen(
     val subgrid by settings.subgrid.state.collectAsStateWithLifecycle()
     val overlap by settings.allowOverlap.state.collectAsStateWithLifecycle()
     val globalJson by settings.globalWidgetStyle.state.collectAsStateWithLifecycle()
+    val styleWide by settings.homeStyleWide.state.collectAsStateWithLifecycle()
+    val styleNarrow by settings.homeStyleNarrow.state.collectAsStateWithLifecycle()
+    val favOrderWide by settings.favOrderWide.state.collectAsStateWithLifecycle()
+    val favOrderNarrow by settings.favOrderNarrow.state.collectAsStateWithLifecycle()
     val foldedW by settings.foldedAreaW.state.collectAsStateWithLifecycle()
     val foldedH by settings.foldedAreaH.state.collectAsStateWithLifecycle()
     val unfoldedW by settings.unfoldedAreaW.state.collectAsStateWithLifecycle()
@@ -172,8 +176,17 @@ fun HomeScreen(
                 }
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val homeStyle = if (profile == HomeProfile.WIDE) styleWide else styleNarrow
+                val favOrder = if (profile == HomeProfile.WIDE) favOrderWide else favOrderNarrow
                 val gridContent: @Composable (Modifier) -> Unit = { m ->
-                    HomeGrid(
+                    val items = layouts[profile].orEmpty()
+                    when {
+                        // Edit mode always shows the grid, where widgets and placement are managed.
+                        !editMode && homeStyle == "LIST" ->
+                            ListHome(profile, Favorites.keys(items, favOrder), appsByKey, generation, m)
+                        !editMode && homeStyle == "TILES" ->
+                            TileHome(profile, Favorites.keys(items, favOrder), appsByKey, generation, m)
+                        else -> HomeGrid(
                         profile = profile,
                         grid = grid,
                         items = layouts[profile].orEmpty(),
@@ -189,6 +202,7 @@ fun HomeScreen(
                         callbacks = callbacks,
                         modifier = m,
                     )
+                    }
                 }
                 if (native) {
                     // Remember how big each home really is, for previews elsewhere.
