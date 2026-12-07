@@ -146,6 +146,11 @@ class LauncherSettings(context: Context) {
 
     // Unfold animation
     val unfoldAnimation = string("unfold_animation", "BLOOM") // BLOOM | OFF
+
+    // App drawer extras
+    val drawerFrequent = bool("drawer_frequent", true)
+    val drawerWebSearch = bool("drawer_web_search", true)
+    val drawerWebEngine = string("drawer_web_engine", "DUCKDUCKGO")
     val unfoldSpeed = string("unfold_speed", "NORMAL")       // FAST | NORMAL | SLOW
 
     // ---- App drawer ----

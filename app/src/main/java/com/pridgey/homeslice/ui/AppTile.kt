@@ -44,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -136,6 +139,11 @@ fun AppTile(
                 .fillMaxWidth()
                 .clip(MaterialTheme.shapes.medium)
                 .then(if (highlighted) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)) else Modifier)
+                .background(
+                    if (pressed) {
+                        if (style == TileStyle.OnSurface) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)
+                    } else Color.Transparent,
+                )
                 .combinedClickable(
                     interactionSource = interaction,
                     indication = null,
@@ -212,9 +220,18 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
     val actions = LocalActions.current
     val app = actions.app
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        val shortcuts by produceState(emptyList<ShortcutInfo>(), entry.key) {
-            value = withContext(Dispatchers.IO) { app.apps.shortcuts(entry) }
+        val shortcuts by produceState(emptyList<Pair<ShortcutInfo, ImageBitmap?>>(), entry.key) {
+            value = withContext(Dispatchers.IO) {
+                app.apps.shortcuts(entry).map { it to app.apps.shortcutIcon(it)?.asImageBitmap() }
+            }
         }
+        // Which app this menu is for.
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppIcon(entry, 28.dp, 0)
+            Spacer(Modifier.width(12.dp))
+            Text(entry.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        HorizontalDivider(Modifier.padding(bottom = 4.dp))
         val suggestions by produceState(emptyList<Pair<AppEntry, String>>(), entry.key) {
             value = withContext(Dispatchers.Default) {
                 val hidden = app.settings.hiddenApps.value
@@ -229,10 +246,13 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
         val pinned = remember(expanded) { app.home.isPinned(entry.key, profile) }
         val hidden = remember(expanded) { entry.key in app.settings.hiddenApps.value }
 
-        shortcuts.forEach { shortcut ->
+        shortcuts.forEach { (shortcut, icon) ->
             DropdownMenuItem(
                 text = { Text(shortcut.shortLabel?.toString() ?: shortcut.id) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                leadingIcon = {
+                    if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(24.dp))
+                    else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                },
                 onClick = {
                     onDismiss()
                     app.apps.startShortcut(shortcut)
@@ -299,8 +319,8 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
             },
         )
         DropdownMenuItem(
-            text = { Text("Uninstall") },
-            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+            text = { Text("Uninstall", color = MaterialTheme.colorScheme.error) },
+            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             onClick = {
                 onDismiss()
                 app.apps.uninstall(entry)

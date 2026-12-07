@@ -60,6 +60,8 @@ class AppRepository(
     val pairs: PairStore,
 ) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
+    /** Launch counts for "Frequently used". */
+    val usage = UsageStore(context)
     private val userManager = context.getSystemService(UserManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val loadMutex = Mutex()
@@ -260,6 +262,7 @@ class AppRepository(
         result
             .onSuccess {
                 pairs.recordLaunch(entry.packageName)
+                usage.record(entry.key)
                 LaunchOptions.checkOutcome(entry.packageName, freeArea)
             }
             .onFailure { EventLog.log(Tag.ERR, "launch failed for ${entry.key}: $it") }
@@ -285,6 +288,17 @@ class AppRepository(
     }
 
     /** App shortcuts ("New note"). Only works while this launcher is the default home app. */
+    /** A shortcut's icon, as the app drew it. */
+    fun shortcutIcon(shortcut: ShortcutInfo): android.graphics.Bitmap? = runCatching {
+        val d = launcherApps.getShortcutIconDrawable(shortcut, context.resources.displayMetrics.densityDpi) ?: return@runCatching null
+        val px = (24 * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
+            val c = android.graphics.Canvas(b)
+            d.setBounds(0, 0, px, px)
+            d.draw(c)
+        }
+    }.getOrNull()
+
     fun shortcuts(entry: AppEntry): List<ShortcutInfo> {
         val allowed = runCatching { launcherApps.hasShortcutHostPermission() }.getOrDefault(false)
         if (!allowed) return emptyList()

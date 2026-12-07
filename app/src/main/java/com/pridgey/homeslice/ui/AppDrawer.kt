@@ -48,6 +48,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.apps.AppEntry
@@ -80,6 +86,11 @@ fun AppDrawer(
     val hiddenInSearch by settings.hiddenInSearch.state.collectAsStateWithLifecycle()
     val iconScale by settings.iconScale.state.collectAsStateWithLifecycle()
     val labels by settings.drawerLabels.state.collectAsStateWithLifecycle()
+    val frequentOn by settings.drawerFrequent.state.collectAsStateWithLifecycle()
+    val webOn by settings.drawerWebSearch.state.collectAsStateWithLifecycle()
+    val webEngine by settings.drawerWebEngine.state.collectAsStateWithLifecycle()
+    val usageVersion by actions.app.apps.usage.version.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val results = remember(apps, query, hidden, hiddenInSearch) {
         // Hidden apps never appear in the list; they can still be found by searching if allowed.
         val visible = if (query.isNotBlank() && hiddenInSearch) apps else apps.filter { it.key !in hidden }
@@ -167,20 +178,47 @@ fun AppDrawer(
             }
 
             if (results.isEmpty()) {
-                Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        "No apps match \"$query\"",
+                        "No apps match \u201c${query.trim()}\u201d",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (webOn) {
+                        Spacer(Modifier.height(12.dp))
+                        WebFallback(query, webEngine) { close() }
+                    }
                 }
             } else {
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val perRow = ((maxWidth - 24.dp) / 92.dp).toInt().coerceAtLeast(1)
+                val frequent = remember(apps, hidden, usageVersion, query, frequentOn, perRow) {
+                    if (!frequentOn || query.isNotBlank()) emptyList() else {
+                        val byKey = apps.filter { it.key !in hidden }.associateBy { it.key }
+                        actions.app.apps.usage.top(byKey.keys, perRow).mapNotNull(byKey::get)
+                    }
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(92.dp),
                     state = gridState,
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    if (frequent.size >= 3) {
+                        item(key = "h-frequent", span = { GridItemSpan(maxLineSpan) }) { DrawerHeading("Frequently used") }
+                        itemsIndexed(frequent, key = { _, entry -> "f:" + entry.key }) { _, entry ->
+                            AppTile(
+                                entry = entry,
+                                iconSize = (AppRepository.ICON_SIZE_DP * iconScale).dp,
+                                showLabel = labels,
+                                generation = generation,
+                                style = TileStyle.OnSurface,
+                                from = "drawer frequent",
+                                onLaunched = close,
+                            )
+                        }
+                        item(key = "h-all", span = { GridItemSpan(maxLineSpan) }) { DrawerHeading("All apps") }
+                    }
                     itemsIndexed(results, key = { _, entry -> entry.key }) { index, entry ->
                         AppTile(
                             entry = entry,
@@ -194,17 +232,98 @@ fun AppDrawer(
                             modifier = Modifier.animateItem(),
                         )
                     }
+                    if (webOn && query.isNotBlank()) {
+                        item(key = "web", span = { GridItemSpan(maxLineSpan) }) {
+                            WebFallback(query, webEngine) { close() }
+                        }
+                    }
+                }
                 }
             }
         }
     }
 }
 
-/** Matches anywhere in the label; labels that start with the query come first. */
+/**
+ * Finds apps the way people type: whole-label prefix first, then any word that starts with it,
+ * then initials ("gm" → Google Maps), then anywhere in the name, then (3+ letters) the letters in
+ * order with gaps, which forgives small typos. Accents are ignored.
+ */
 private fun filterApps(apps: List<AppEntry>, query: String): List<AppEntry> {
-    val q = query.trim()
+    val q = fold(query.trim())
     if (q.isEmpty()) return apps
-    return apps
-        .filter { it.label.contains(q, ignoreCase = true) }
-        .sortedBy { if (it.label.startsWith(q, ignoreCase = true)) 0 else 1 }
+    return apps.mapNotNull { a ->
+        val label = fold(a.label)
+        val words = label.split(' ', '-', '_', '.').filter { it.isNotEmpty() }
+        val initials = words.joinToString("") { it.take(1) }
+        val rank = when {
+            label.startsWith(q) -> 0
+            words.any { it.startsWith(q) } -> 1
+            q.length >= 2 && initials.startsWith(q) -> 2
+            q in label -> 3
+            q.length >= 3 && isSubsequence(q, label) -> 4
+            else -> return@mapNotNull null
+        }
+        a to rank
+    }.sortedWith(compareBy({ it.second }, { it.first.label.length })).map { it.first }
+}
+
+private fun fold(s: String): String =
+    java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+
+private fun isSubsequence(q: String, s: String): Boolean {
+    var i = 0
+    for (c in s) if (i < q.length && c == q[i]) i++
+    return i == q.length
+}
+
+@Composable
+private fun DrawerHeading(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp),
+    )
+}
+
+/** When search can't find (just) an app: search the web or the Play Store instead. */
+@Composable
+private fun WebFallback(query: String, engineName: String, onDone: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val engine = runCatching { com.pridgey.homeslice.widgets.SearchEngine.valueOf(engineName) }.getOrDefault(com.pridgey.homeslice.widgets.SearchEngine.DUCKDUCKGO)
+    val q = query.trim()
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FallbackRow("Search ${engine.label} for \u201c$q\u201d") {
+            com.pridgey.homeslice.widgets.runWebSearch(context, engine, emptyMap(), q)
+            onDone()
+        }
+        FallbackRow("Search Play Store for \u201c$q\u201d") {
+            runCatching {
+                context.startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://search?q=" + android.net.Uri.encode(q)))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            onDone()
+        }
+    }
+}
+
+@Composable
+private fun FallbackRow(text: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .widthIn(max = 640.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
 }

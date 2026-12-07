@@ -151,9 +151,21 @@ fun SettingsScreen(
                         SettingsPage.WALLPAPER -> Group(null) { WallpaperSettings(s) }
                         SettingsPage.WIDGETS -> WidgetsPage(s)
                         SettingsPage.ICONS -> IconsPage(s)
-                        SettingsPage.DRAWER -> Group(null) {
-                            SwitchRow("Find hidden apps in search", "Hidden apps stay out of the list but still show up when you search", s.hiddenInSearch)
-                            HiddenApps(s, apps, generation)
+                        SettingsPage.DRAWER -> {
+                            Group("Drawer") {
+                                SwitchRow("Frequently used", "A row of the apps you open most, at the top", s.drawerFrequent)
+                                SwitchRow("Web search in results", "Search the web or Play Store when you type in the drawer", s.drawerWebSearch)
+                                val engines = com.pridgey.homeslice.widgets.SearchEngine.entries.filter { it.url != null }
+                                val web by s.drawerWebSearch.state.collectAsStateWithLifecycle()
+                                if (web) {
+                                    Label("Search the web with")
+                                    ChoiceRow(s.drawerWebEngine, engines.map { it.name to (it.label to null) })
+                                }
+                            }
+                            Group("Hidden apps") {
+                                SwitchRow("Find hidden apps in search", "Hidden apps stay out of the list but still show up when you search", s.hiddenInSearch)
+                                HiddenApps(s, apps, generation)
+                            }
                         }
                         SettingsPage.GESTURES -> Group(null) { GestureSettings(s) }
                         SettingsPage.ADVANCED -> AdvancedPage(onOpenDebug)
