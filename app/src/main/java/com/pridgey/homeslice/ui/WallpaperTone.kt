@@ -43,34 +43,63 @@ import kotlin.math.abs
  * The colour text should be on the current wallpaper: one choice per wallpaper (light or dark),
  * tinted by the wallpaper's own colour so it sits in the picture instead of on top of it.
  */
-data class Tone(val dark: Boolean, val text: Color, val shadow: Shadow?, val accent: Color = Color(0xFFFFB74D))
+data class Tone(
+    val dark: Boolean,
+    val text: Color,
+    val shadow: Shadow?,
+    val accent: Color = Color(0xFFFFB74D),
+    /** How busy (textured, high-contrast) the picture is, 0 calm to 1 very busy. */
+    val busy: Float = 0f,
+)
+
+/** What a wallpaper measures as: brightness, overall tint, its most vivid colour, busyness. */
+private data class Reading(val luma: Float, val tint: Color, val vivid: Color?, val busy: Float)
 
 object WallpaperTone {
     val tone = MutableStateFlow(light(Color.White))
 
-    private fun light(tint: Color) = Tone(
+    private fun light(tint: Color, vivid: Color? = null, busy: Float = 0f) = Tone(
         dark = false,
         // Off-white with a hint of the wallpaper's colour.
-        text = lerp(Color.White, tint, 0.08f),
-        shadow = Shadow(color = Color.Black.copy(alpha = 0.32f), offset = Offset(0f, 1f), blurRadius = 14f),
-        accent = accentFrom(tint, dark = false),
+        text = lerp(Color.White, tint, 0.06f),
+        // Busier pictures get a tighter, darker shadow: it outlines letters instead of glowing.
+        shadow = Shadow(
+            color = Color.Black.copy(alpha = 0.30f + 0.30f * busy),
+            offset = Offset(0f, 1f + busy),
+            blurRadius = 14f - 6f * busy,
+        ),
+        accent = accentFrom(vivid ?: tint, dark = false),
+        busy = busy,
     )
 
     /** A lively version of the wallpaper's colour that reads on it. */
     private fun accentFrom(tint: Color, dark: Boolean): Color {
         val hsl = FloatArray(3)
         androidx.core.graphics.ColorUtils.colorToHSL(tint.toArgb(), hsl)
-        hsl[1] = if (hsl[1] < 0.12f) 0.0f else hsl[1].coerceIn(0.55f, 0.85f) // greys stay neutral
-        hsl[2] = if (dark) 0.32f else 0.72f
+        // A grey picture with nothing vivid in it still gets a warm accent rather than more grey.
+        if (hsl[1] < 0.12f) {
+            hsl[0] = 36f
+            hsl[1] = 0.9f
+        } else {
+            hsl[1] = hsl[1].coerceIn(0.6f, 0.9f)
+        }
+        hsl[2] = if (dark) 0.34f else 0.70f
         return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
     }
 
-    private fun dark(tint: Color): Tone {
+    private fun dark(tint: Color, vivid: Color? = null, busy: Float = 0f): Tone {
         val hsl = FloatArray(3)
         androidx.core.graphics.ColorUtils.colorToHSL(tint.toArgb(), hsl)
         hsl[1] = hsl[1].coerceAtMost(0.4f)
         hsl[2] = 0.13f
-        return Tone(dark = true, text = Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl)), shadow = null, accent = accentFrom(tint, dark = true))
+        return Tone(
+            dark = true,
+            text = Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl)),
+            // On busy light pictures a faint light halo separates dark letters from the texture.
+            shadow = if (busy > 0.3f) Shadow(Color.White.copy(alpha = 0.35f * busy), Offset.Zero, 10f) else null,
+            accent = accentFrom(vivid ?: tint, dark = true),
+            busy = busy,
+        )
     }
 
     /** Measures the wallpaper behind Homeslice now and picks the tone. */
@@ -81,7 +110,7 @@ object WallpaperTone {
                 val items = WallpaperPlaylist.parse(s.wallpaperItems.value)
                 val item = items.getOrNull(s.wallpaperIndex.value.mod(items.size.coerceAtLeast(1))) ?: WallpaperPlaylist.DEFAULT
                 val dim = s.wallpaperDim.value
-                val (luma, tint) = when (item.kind) {
+                val r = when (item.kind) {
                     WallpaperKind.SCENE -> {
                         val colors = if (item.palette == Palette.SYSTEM) {
                             intArrayOf(
@@ -90,23 +119,40 @@ object WallpaperTone {
                                 context.getColor(android.R.color.system_accent3_300),
                             )
                         } else item.palette.colors
-                        colors.map { luma(it) }.average().toFloat() to Color(colors[1])
+                        Reading(colors.map { luma(it) }.average().toFloat(), Color(colors[1]), Color(colors[1]), 0.15f)
                     }
                     else -> item.uri?.let { MediaThumbs.load(context, Uri.parse(it), 128) }?.let { measure(it.asAndroidBitmap()) }
-                        ?: (0.3f to Color.White)
+                        ?: Reading(0.3f, Color.White, null, 0.3f)
                 }
-                pick(luma * (1f - dim), tint)
+                // Dimming calms a picture down as well as darkening it.
+                pick(r.luma * (1f - dim), r.tint, r.vivid, r.busy * (1f - dim))
             }.onFailure { EventLog.log(EventLog.Tag.WALL, "couldn't measure the wallpaper: $it") }.getOrNull()
         }
         if (next != null) tone.value = next
     }
 
     /** Dark text only on clearly bright wallpapers; in-between ones keep light text. */
-    private fun pick(luma: Float, tint: Color) = if (luma > 0.6f) dark(tint) else light(tint)
+    private fun pick(luma: Float, tint: Color, vivid: Color?, busy: Float) =
+        if (luma > 0.6f) dark(tint, vivid, busy) else light(tint, vivid, busy)
 
-    /** Average brightness and colour of a picture. */
-    private fun measure(bitmap: Bitmap): Pair<Float, Color> {
+    /**
+     * Brightness, colour, most vivid colour and busyness of a picture. Busyness is how much
+     * neighbouring pixels differ (rock, foliage, crowds score high; sky and gradients low).
+     */
+    private fun measure(bitmap: Bitmap): Reading {
         val soft = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
+        val n0 = 48
+        val grid = Bitmap.createScaledBitmap(soft, n0, n0, true)
+        val all = IntArray(n0 * n0).also { grid.getPixels(it, 0, n0, 0, 0, n0, n0) }
+        var diff = 0f
+        for (y in 0 until n0) for (x in 0 until n0) {
+            val c = luma(all[y * n0 + x])
+            if (x + 1 < n0) diff += abs(c - luma(all[y * n0 + x + 1]))
+            if (y + 1 < n0) diff += abs(c - luma(all[(y + 1) * n0 + x]))
+        }
+        val texture = diff / (2f * n0 * (n0 - 1))
+        val busy = ((texture - 0.03f) / 0.07f).coerceIn(0f, 1f)
+        val vivid = vividColor(all)
         val small = Bitmap.createScaledBitmap(soft, 24, 24, true)
         val px = IntArray(24 * 24).also { small.getPixels(it, 0, 24, 0, 0, 24, 24) }
         var l = 0f
@@ -120,7 +166,40 @@ object WallpaperTone {
             b += c and 0xFF
         }
         val n = px.size.toFloat()
-        return l / n to Color(r / n / 255f, g / n / 255f, b / n / 255f)
+        return Reading(l / n, Color(r / n / 255f, g / n / 255f, b / n / 255f), vivid, busy)
+    }
+
+    /**
+     * The picture's standout colour: the hue with the most saturated weight, if enough of the
+     * picture has it (a yellow shirt in a grey canyon counts; a few stray pixels don't).
+     */
+    private fun vividColor(px: IntArray): Color? {
+        val buckets = 18
+        val weight = FloatArray(buckets)
+        val sumR = FloatArray(buckets)
+        val sumG = FloatArray(buckets)
+        val sumB = FloatArray(buckets)
+        val hsl = FloatArray(3)
+        for (c in px) {
+            androidx.core.graphics.ColorUtils.colorToHSL(c, hsl)
+            if (hsl[1] < 0.28f || hsl[2] < 0.15f || hsl[2] > 0.9f) continue
+            val i = ((hsl[0] / 360f) * buckets).toInt().coerceIn(0, buckets - 1)
+            val w = hsl[1] * hsl[1]
+            weight[i] += w
+            sumR[i] += w * ((c shr 16) and 0xFF)
+            sumG[i] += w * ((c shr 8) and 0xFF)
+            sumB[i] += w * (c and 0xFF)
+        }
+        // Neighbouring buckets count together, so a hue on a boundary isn't split in half.
+        var best = -1
+        var bestW = 0f
+        for (i in 0 until buckets) {
+            val w = weight[i] + 0.5f * (weight[(i + 1) % buckets] + weight[(i + buckets - 1) % buckets])
+            if (w > bestW) { bestW = w; best = i }
+        }
+        if (best < 0 || bestW < px.size * 0.012f) return null
+        val w = weight[best]
+        return Color(sumR[best] / w / 255f, sumG[best] / w / 255f, sumB[best] / w / 255f)
     }
 
     private fun luma(c: Int): Float {

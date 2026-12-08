@@ -1,5 +1,8 @@
 package com.pridgey.homeslice.ui
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -168,6 +171,9 @@ internal data class ListLook(
     val railStart: Boolean,
     val railFaint: Boolean,
     val haptics: Boolean,
+    /** How strongly to shade the wallpaper behind the list, and whether the shade is dark. */
+    val scrim: Float = 0f,
+    val scrimDark: Boolean = true,
 ) {
     fun text(label: String) = when (caseMode) {
         "UPPER" -> label.uppercase()
@@ -214,6 +220,8 @@ internal fun rememberListLook(liveScale: Float): ListLook {
     val railSide by s.listRailSide.state.collectAsStateWithLifecycle()
     val railFaint by s.listRailFaint.state.collectAsStateWithLifecycle()
     val haptics by s.listHaptics.state.collectAsStateWithLifecycle()
+    val scrimMode by s.listScrim.state.collectAsStateWithLifecycle()
+    val textMode by s.wallpaperTextMode.state.collectAsStateWithLifecycle()
     val tone by WallpaperTone.tone.collectAsStateWithLifecycle()
     val scale = liveScale.coerceIn(0.6f, 1.8f)
     val accent = when (accentMode) {
@@ -266,6 +274,52 @@ internal fun rememberListLook(liveScale: Float): ListLook {
         railStart = railSide == "START",
         railFaint = railFaint,
         haptics = haptics,
+        scrim = when (scrimMode) {
+            "OFF" -> 0f
+            "ON" -> 0.42f
+            // Calm pictures need nothing; busy ones get a shade that grows with the busyness.
+            else -> if (tone.busy < 0.2f) 0f else 0.10f + 0.32f * tone.busy
+        },
+        // Light text gets a dark shade; dark text a light one.
+        scrimDark = when (colorMode) {
+            "LIGHT" -> true
+            "DARK" -> false
+            "CUSTOM" -> Color(customText).luminance() > 0.45f
+            else -> when (textMode) { "LIGHT" -> true; "DARK" -> false; else -> !tone.dark }
+        },
+    )
+}
+
+/**
+ * A soft shade over the wallpaper on the list's side of the screen, so text stays readable on
+ * busy photos without boxing anything in. It fades out well before the far edge.
+ */
+@Composable
+private fun ListScrim(look: ListLook, modifier: Modifier) {
+    val alpha by androidx.compose.animation.core.animateFloatAsState(look.scrim, tween(600), label = "list-scrim")
+    if (alpha <= 0.001f) return
+    val base = if (look.scrimDark) Color.Black else Color.White
+    val strength = if (look.scrimDark) alpha else alpha * 0.85f
+    Box(
+        modifier.drawBehind {
+            val stops = arrayOf(
+                0f to base.copy(alpha = strength),
+                0.45f to base.copy(alpha = strength * 0.7f),
+                0.85f to base.copy(alpha = 0f),
+            )
+            val brush = when (look.align) {
+                "END" -> Brush.horizontalGradient(*stops, startX = size.width, endX = 0f)
+                "CENTER" -> Brush.radialGradient(
+                    *stops,
+                    center = center,
+                    radius = size.maxDimension * 0.7f,
+                )
+                else -> Brush.horizontalGradient(*stops, startX = 0f, endX = size.width)
+            }
+            drawRect(brush)
+            // A little extra at the top for the clock and status bar.
+            drawRect(Brush.verticalGradient(0f to base.copy(alpha = strength * 0.5f), 0.3f to base.copy(alpha = 0f)))
+        },
     )
 }
 
@@ -327,6 +381,7 @@ fun ListHome(
 
     androidx.compose.runtime.CompositionLocalProvider(LocalListLook provides look) {
     Box(modifier.fillMaxSize()) {
+        ListScrim(look, Modifier.matchParentSize())
         AnimatedContent(
             targetState = allMode,
             transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 16 }) togetherWith fadeOut(tween(150)) },
@@ -652,9 +707,11 @@ private fun ListClock(look: ListLook) {
         }
         WText(
             SimpleDateFormat(if (is24) "HH:mm" else "h:mm", Locale.getDefault()).format(now),
-            style = timeStyle.copy(fontFamily = look.label.fontFamily),
+            // Regular, not light: thin strokes vanish into photos. Tabular digits stop the time
+            // shifting sideways as it changes.
+            style = timeStyle.copy(fontFamily = look.label.fontFamily, fontFeatureSettings = "tnum", letterSpacing = (-1).sp),
             color = look.textColor,
-            fontWeight = FontWeight.Light,
+            fontWeight = FontWeight.Normal,
         )
         if (look.clockDate) {
             WText(
@@ -686,7 +743,7 @@ private fun WaveRail(
     val reach = with(density) { 36.dp.toPx() } * (if (look.railStart) -1f else 1f)
     val report by androidx.compose.runtime.rememberUpdatedState(onLetter)
     val faint by androidx.compose.animation.core.animateFloatAsState(
-        if (look.railFaint && touchY == null) 0.35f else 1f, tween(250), label = "rail-faint",
+        if (look.railFaint && touchY == null) 0.5f else 1f, tween(250), label = "rail-faint",
     )
 
     fun letterAt(y: Float): Char? =
@@ -733,9 +790,9 @@ private fun WaveRail(
                 val active = l == current || (touchY == null && l == highlight)
                 WText(
                     l.toString(),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     color = if (active) look.accent else look.textColor,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                     modifier = Modifier.graphicsLayer {
                         val k = 1f + 1.3f * wave
                         scaleX = k

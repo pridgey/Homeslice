@@ -105,6 +105,19 @@ fun ListHomeSettings(s: LauncherSettings) {
         if (mode == "CUSTOM") SwatchPicker(s.listAccentCustom)
     }
 
+    Section("Readability") {
+        Sub("Backdrop")
+        PrefChips(s.listScrim, listOf("AUTO" to "Automatic", "ON" to "Always", "OFF" to "Off"))
+        val scrim by s.listScrim.state.collectAsStateWithLifecycle()
+        Note(
+            when (scrim) {
+                "AUTO" -> "A soft shade fades in behind the list on busy photos (rock, leaves, crowds) and stays off on calm ones."
+                "ON" -> "A soft shade behind the list on every wallpaper."
+                else -> "No shade. Text relies on its colour and shadow alone."
+            },
+        )
+    }
+
     Section("Clock") {
         Toggle("Show the clock", "Tap it to open your alarms", s.listClock)
         val clock by s.listClock.state.collectAsStateWithLifecycle()

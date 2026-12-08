@@ -327,7 +327,12 @@ private fun ListSearchBar(
             }
         }
     }
-    Column(modifier.fillMaxWidth(), horizontalAlignment = look.columnAlignment) {
+    // The underline is as long as the bar's content, not the screen.
+    Box(
+        modifier.fillMaxWidth(),
+        contentAlignment = when (look.align) { "CENTER" -> Alignment.Center; "END" -> Alignment.CenterEnd; else -> Alignment.CenterStart },
+    ) {
+    Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max), horizontalAlignment = look.columnAlignment) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -343,7 +348,7 @@ private fun ListSearchBar(
             com.pridgey.homeslice.ui.WText(
                 label,
                 style = look.label,
-                color = ink.copy(alpha = 0.62f),
+                color = ink.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -358,7 +363,7 @@ private fun ListSearchBar(
             Box(
                 Modifier
                     .padding(horizontal = 8.dp)
-                    .fillMaxWidth(if (look.align == "CENTER") 0.6f else 1f)
+                    .fillMaxWidth()
                     .height(1.5.dp)
                     .clip(CircleShape)
                     .background(
@@ -372,6 +377,7 @@ private fun ListSearchBar(
                     ),
             )
         }
+    }
     }
 }
 

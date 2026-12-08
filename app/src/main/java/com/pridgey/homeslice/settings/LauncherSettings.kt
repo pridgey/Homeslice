@@ -167,12 +167,13 @@ class LauncherSettings(context: Context) {
     val listHaptics = bool("list_haptics", true)
 
     /** Puts every List home option back to how it started. */
+    val listScrim = string("list_scrim", "AUTO") // AUTO | OFF | ON: a soft shade behind the list on busy pictures
     fun resetListHome() {
         listScale.set(1f); listRowGap.set(20); listWidgetGap.set(18); listMargin.set(24)
         listAlign.set("START"); listVPos.set("CENTER"); listIcons.set(true); listIconScale.set(1f)
         listIconSide.set("START"); listWeight.set("MEDIUM"); listFont.set("DEFAULT"); listCase.set("NONE")
         listTextColor.set("AUTO"); listAccent.set("WALLPAPER"); listClock.set(true); listClockSize.set("L")
-        listClockDate.set(true); listRailSide.set("END"); listRailFaint.set(false); listHaptics.set(true)
+        listClockDate.set(true); listRailSide.set("END"); listRailFaint.set(false); listHaptics.set(true); listScrim.set("AUTO")
     }
     val listClock = bool("list_clock", true)
     /** Tile sizes by app key (JSON object: key -> S | M | W). */
