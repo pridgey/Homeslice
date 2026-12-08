@@ -276,7 +276,7 @@ private fun FavoritesList(
             itemsIndexed(favorites, key = { _, k -> k }) { index, key ->
                 val widget = byId[key]
                 if (widget != null) {
-                    ListWidgetRow(profile, widget, index, favorites, globalStyle, callbacks, onAddWidget, Modifier.animateItem())
+                    ListWidgetRow(profile, widget, index, favorites, globalStyle, callbacks, onAddWidget, scale, Modifier.animateItem())
                     return@itemsIndexed
                 }
                 val entry = appsByKey[key] ?: return@itemsIndexed
@@ -332,6 +332,7 @@ private fun ListWidgetRow(
     globalStyle: com.pridgey.homeslice.widgets.WidgetStyle,
     callbacks: GridCallbacks,
     onAddWidget: () -> Unit,
+    scale: Float,
     modifier: Modifier,
 ) {
     val s = LocalActions.current.app.settings
@@ -351,7 +352,7 @@ private fun ListWidgetRow(
     // same spacing as the app rows.
     val inset = (8 - style.margin).coerceAtLeast(0).dp
     // Fitted widgets get a little more breathing room than fixed sizes.
-    val gap = if (size == "AUTO") 12.dp else 6.dp
+    val gap = if (size == "AUTO") 18.dp * scale else 8.dp * scale
     Box(modifier.fillMaxWidth().padding(start = inset, end = 8.dp, top = gap, bottom = gap)) {
         HomeWidgetContent(item, style, callbacks, onLongPress = { menu = true }, modifier = Modifier.fillMaxWidth().height(height))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
