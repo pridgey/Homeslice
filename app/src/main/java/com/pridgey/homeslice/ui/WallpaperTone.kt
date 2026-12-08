@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextStyle
@@ -42,7 +43,7 @@ import kotlin.math.abs
  * The colour text should be on the current wallpaper: one choice per wallpaper (light or dark),
  * tinted by the wallpaper's own colour so it sits in the picture instead of on top of it.
  */
-data class Tone(val dark: Boolean, val text: Color, val shadow: Shadow?)
+data class Tone(val dark: Boolean, val text: Color, val shadow: Shadow?, val accent: Color = Color(0xFFFFB74D))
 
 object WallpaperTone {
     val tone = MutableStateFlow(light(Color.White))
@@ -52,14 +53,24 @@ object WallpaperTone {
         // Off-white with a hint of the wallpaper's colour.
         text = lerp(Color.White, tint, 0.08f),
         shadow = Shadow(color = Color.Black.copy(alpha = 0.32f), offset = Offset(0f, 1f), blurRadius = 14f),
+        accent = accentFrom(tint, dark = false),
     )
+
+    /** A lively version of the wallpaper's colour that reads on it. */
+    private fun accentFrom(tint: Color, dark: Boolean): Color {
+        val hsl = FloatArray(3)
+        androidx.core.graphics.ColorUtils.colorToHSL(tint.toArgb(), hsl)
+        hsl[1] = if (hsl[1] < 0.12f) 0.0f else hsl[1].coerceIn(0.55f, 0.85f) // greys stay neutral
+        hsl[2] = if (dark) 0.32f else 0.72f
+        return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
+    }
 
     private fun dark(tint: Color): Tone {
         val hsl = FloatArray(3)
         androidx.core.graphics.ColorUtils.colorToHSL(tint.toArgb(), hsl)
         hsl[1] = hsl[1].coerceAtMost(0.4f)
         hsl[2] = 0.13f
-        return Tone(dark = true, text = Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl)), shadow = null)
+        return Tone(dark = true, text = Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl)), shadow = null, accent = accentFrom(tint, dark = true))
     }
 
     /** Measures the wallpaper behind Homeslice now and picks the tone. */
@@ -153,11 +164,23 @@ fun WText(
     val animated by animateColorAsState(tone.text, tween(500), label = "wallpaper-text")
     Text(
         text,
-        style = style.copy(color = if (color != Color.Unspecified) color else animated, shadow = tone.shadow),
+        style = style.copy(
+            color = if (color != Color.Unspecified) color else animated,
+            shadow = if (color == Color.Unspecified) tone.shadow else shadowFor(color),
+        ),
         fontWeight = fontWeight ?: style.fontWeight ?: FontWeight.Medium,
         maxLines = maxLines,
         overflow = overflow,
         textAlign = textAlign,
         modifier = modifier,
     )
+}
+
+/** A shadow that suits text of [color]: soft and dark under light text, none under dark text. */
+fun shadowFor(color: Color): Shadow? =
+    if (color.luminance() > 0.45f) Shadow(Color.Black.copy(alpha = 0.32f), Offset(0f, 1f), 14f) else null
+
+/** Counts presses of Home, so parts of the home screen can reset themselves. */
+object HomeSignals {
+    val presses = MutableStateFlow(0)
 }

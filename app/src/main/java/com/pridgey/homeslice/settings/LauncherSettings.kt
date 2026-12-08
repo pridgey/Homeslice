@@ -141,6 +141,39 @@ class LauncherSettings(context: Context) {
     val listTextSize = string("list_text_size", "L") // M | L | XL
     /** Overall size of the list home: text, icons and spacing (pinch the list to change it too). */
     val listScale = float("list_scale", 1f)
+    // List home: layout
+    val listRowGap = int("list_row_gap", 20)          // dp between apps
+    val listWidgetGap = int("list_widget_gap", 18)    // dp above and below widgets
+    val listMargin = int("list_margin", 24)           // dp from the screen edge
+    val listAlign = string("list_align", "START")     // START | CENTER | END
+    val listVPos = string("list_vpos", "CENTER")      // TOP | CENTER | BOTTOM
+    // List home: icons
+    val listIconScale = float("list_icon_scale", 1f)
+    val listIconSide = string("list_icon_side", "START") // START | END
+    // List home: text
+    val listWeight = string("list_weight", "MEDIUM")  // LIGHT | REGULAR | MEDIUM | BOLD
+    val listFont = string("list_font", "DEFAULT")     // DEFAULT | SERIF | MONO | ROUNDED
+    val listCase = string("list_case", "NONE")        // NONE | UPPER | LOWER
+    val listTextColor = string("list_text_color", "AUTO") // AUTO | LIGHT | DARK | ACCENT | CUSTOM
+    val listTextCustom = int("list_text_custom", 0xFFFFFFFF.toInt())
+    // List home: accent (letter strip highlight, A-Z headings)
+    val listAccent = string("list_accent", "WALLPAPER") // WALLPAPER | SYSTEM | CUSTOM
+    val listAccentCustom = int("list_accent_custom", 0xFFFFB74D.toInt())
+    // List home: clock and letter strip
+    val listClockSize = string("list_clock_size", "L") // S | M | L
+    val listClockDate = bool("list_clock_date", true)
+    val listRailSide = string("list_rail_side", "END") // START | END
+    val listRailFaint = bool("list_rail_faint", false)
+    val listHaptics = bool("list_haptics", true)
+
+    /** Puts every List home option back to how it started. */
+    fun resetListHome() {
+        listScale.set(1f); listRowGap.set(20); listWidgetGap.set(18); listMargin.set(24)
+        listAlign.set("START"); listVPos.set("CENTER"); listIcons.set(true); listIconScale.set(1f)
+        listIconSide.set("START"); listWeight.set("MEDIUM"); listFont.set("DEFAULT"); listCase.set("NONE")
+        listTextColor.set("AUTO"); listAccent.set("WALLPAPER"); listClock.set(true); listClockSize.set("L")
+        listClockDate.set(true); listRailSide.set("END"); listRailFaint.set(false); listHaptics.set(true)
+    }
     val listClock = bool("list_clock", true)
     /** Tile sizes by app key (JSON object: key -> S | M | W). */
     val tileSizes = string("tile_sizes", "{}")

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -245,6 +246,7 @@ fun LauncherRoot(
 
     LaunchedEffect(Unit) {
         homePresses.collect {
+            HomeSignals.presses.value++
             menuOpen = false
             debugOpen = false
             settingsOpen = false
@@ -580,6 +582,11 @@ fun LauncherRoot(
                                 settingsStart = SettingsPage.HOME
                                 settingsOpen = true
                             },
+                            onListSettings = {
+                                menuOpen = false
+                                settingsStart = SettingsPage.LIST
+                                settingsOpen = true
+                            },
                         )
                     }
                 }
@@ -673,8 +680,12 @@ private fun HomeMenu(
     onSettings: () -> Unit,
     onWallpaper: () -> Unit,
     onHomeStyle: () -> Unit,
+    onListSettings: () -> Unit,
 ) {
     val context = LocalContext.current
+    val ls = LocalActions.current.app.settings
+    val wideStyle by ls.homeStyleWide.state.collectAsStateWithLifecycle()
+    val narrowStyle by ls.homeStyleNarrow.state.collectAsStateWithLifecycle()
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
         Box(
             Modifier
@@ -701,6 +712,7 @@ private fun HomeMenu(
                         MenuRow(Icons.Filled.Edit, "Edit home screen", onEditHome)
                         MenuRow(Icons.Filled.Star, "Wallpapers", onWallpaper)
                         MenuRow(Icons.AutoMirrored.Filled.List, "Home style", onHomeStyle)
+                        if (wideStyle == "LIST" || narrowStyle == "LIST") MenuRow(Icons.Filled.Menu, "Customize list", onListSettings)
                         MenuRow(Icons.Filled.Settings, "Homeslice settings", onSettings)
                         MenuRow(Icons.Filled.Home, "Default home app") {
                             onDismiss()

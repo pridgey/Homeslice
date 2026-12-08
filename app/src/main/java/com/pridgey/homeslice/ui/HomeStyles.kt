@@ -144,11 +144,133 @@ private fun rememberOpener(): (AppEntry, LayoutCoordinates?) -> Unit {
 // List home (Niagara-style)
 // =====================================================================================
 
+/** Every List home option, resolved once and handed down. */
+private data class ListLook(
+    val scale: Float,
+    val rowGap: Dp,
+    val widgetGap: Dp,
+    val margin: Dp,
+    val align: String,
+    val vPos: String,
+    val icons: Boolean,
+    val iconSize: Dp,
+    val iconEnd: Boolean,
+    val label: androidx.compose.ui.text.TextStyle,
+    val textColor: Color,
+    val caseMode: String,
+    val accent: Color,
+    val clock: Boolean,
+    val clockSize: String,
+    val clockDate: Boolean,
+    val railStart: Boolean,
+    val railFaint: Boolean,
+    val haptics: Boolean,
+) {
+    fun text(label: String) = when (caseMode) {
+        "UPPER" -> label.uppercase()
+        "LOWER" -> label.lowercase()
+        else -> label
+    }
+
+    val rowArrangement: Arrangement.Horizontal
+        get() = when (align) {
+            "CENTER" -> Arrangement.Center
+            "END" -> Arrangement.End
+            else -> Arrangement.Start
+        }
+
+    val columnAlignment: Alignment.Horizontal
+        get() = when (align) {
+            "CENTER" -> Alignment.CenterHorizontally
+            "END" -> Alignment.End
+            else -> Alignment.Start
+        }
+}
+
+@Composable
+private fun rememberListLook(liveScale: Float): ListLook {
+    val s = LocalActions.current.app.settings
+    val rowGap by s.listRowGap.state.collectAsStateWithLifecycle()
+    val widgetGap by s.listWidgetGap.state.collectAsStateWithLifecycle()
+    val margin by s.listMargin.state.collectAsStateWithLifecycle()
+    val align by s.listAlign.state.collectAsStateWithLifecycle()
+    val vPos by s.listVPos.state.collectAsStateWithLifecycle()
+    val icons by s.listIcons.state.collectAsStateWithLifecycle()
+    val iconScale by s.listIconScale.state.collectAsStateWithLifecycle()
+    val iconSide by s.listIconSide.state.collectAsStateWithLifecycle()
+    val weight by s.listWeight.state.collectAsStateWithLifecycle()
+    val font by s.listFont.state.collectAsStateWithLifecycle()
+    val caseMode by s.listCase.state.collectAsStateWithLifecycle()
+    val colorMode by s.listTextColor.state.collectAsStateWithLifecycle()
+    val customText by s.listTextCustom.state.collectAsStateWithLifecycle()
+    val accentMode by s.listAccent.state.collectAsStateWithLifecycle()
+    val customAccent by s.listAccentCustom.state.collectAsStateWithLifecycle()
+    val clock by s.listClock.state.collectAsStateWithLifecycle()
+    val clockSize by s.listClockSize.state.collectAsStateWithLifecycle()
+    val clockDate by s.listClockDate.state.collectAsStateWithLifecycle()
+    val railSide by s.listRailSide.state.collectAsStateWithLifecycle()
+    val railFaint by s.listRailFaint.state.collectAsStateWithLifecycle()
+    val haptics by s.listHaptics.state.collectAsStateWithLifecycle()
+    val tone by WallpaperTone.tone.collectAsStateWithLifecycle()
+    val scale = liveScale.coerceIn(0.6f, 1.8f)
+    val accent = when (accentMode) {
+        "SYSTEM" -> MaterialTheme.colorScheme.primary
+        "CUSTOM" -> Color(customAccent)
+        else -> tone.accent
+    }
+    val base = MaterialTheme.typography.headlineSmall
+    val label = base.copy(
+        fontSize = base.fontSize * scale,
+        lineHeight = base.lineHeight * scale,
+        fontWeight = when (weight) {
+            "LIGHT" -> FontWeight.Light
+            "REGULAR" -> FontWeight.Normal
+            "BOLD" -> FontWeight.Bold
+            else -> FontWeight.Medium
+        },
+        fontFamily = when (font) {
+            "SERIF" -> androidx.compose.ui.text.font.FontFamily.Serif
+            "MONO" -> androidx.compose.ui.text.font.FontFamily.Monospace
+            "ROUNDED" -> androidx.compose.ui.text.font.FontFamily.SansSerif
+            else -> null
+        },
+        letterSpacing = if (caseMode == "UPPER") androidx.compose.ui.unit.TextUnit(0.08f, androidx.compose.ui.unit.TextUnitType.Em) else base.letterSpacing,
+    )
+    val textColor = when (colorMode) {
+        "LIGHT" -> Color(0xFFF7F7F9)
+        "DARK" -> Color(0xFF17181C)
+        "ACCENT" -> accent
+        "CUSTOM" -> Color(customText)
+        else -> Color.Unspecified // the wallpaper's tone
+    }
+    return ListLook(
+        scale = scale,
+        rowGap = rowGap.dp * scale,
+        widgetGap = widgetGap.dp * scale,
+        margin = margin.dp,
+        align = align,
+        vPos = vPos,
+        icons = icons,
+        iconSize = 36.dp * scale * iconScale,
+        iconEnd = iconSide == "END",
+        label = label,
+        textColor = textColor,
+        caseMode = caseMode,
+        accent = accent,
+        clock = clock,
+        clockSize = clockSize,
+        clockDate = clockDate,
+        railStart = railSide == "START",
+        railFaint = railFaint,
+        haptics = haptics,
+    )
+}
+
 /**
- * A calm list of favourite apps in large text, with a clock on top, in the style of Niagara.
- * Touching the letter strip on the right turns the favourites into the full A–Z list of apps and
- * scrolls it to the letter under your finger; the letters swell in a wave as you slide. Back
- * (or leaving home) returns to the favourites.
+ * A calm list of favourite apps (and widgets) in large text, with a clock on top, in the style of
+ * Niagara. Touching the letter strip turns it into the full A–Z list of apps and scrolls to the
+ * letter under your finger, with the letters swelling in a wave. Back, Home or leaving the home
+ * screen returns to the favourites. Pinch to resize. Everything is adjustable in settings.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -164,17 +286,11 @@ fun ListHome(
     modifier: Modifier = Modifier,
 ) {
     val s = LocalActions.current.app.settings
-    val showIcons by s.listIcons.state.collectAsStateWithLifecycle()
     val savedScale by s.listScale.state.collectAsStateWithLifecycle()
-    val showClock by s.listClock.state.collectAsStateWithLifecycle()
     val hidden by s.hiddenApps.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    // Pinching the list resizes it live; the size is saved when you let go.
     var liveScale by remember(savedScale) { mutableStateOf(savedScale) }
-    val scale = liveScale.coerceIn(0.6f, 1.8f)
-    val base = MaterialTheme.typography.headlineSmall
-    val style = base.copy(fontSize = base.fontSize * scale, lineHeight = base.lineHeight * scale)
-    // Every app, grouped by first letter, flattened into list rows: a header then its apps.
+    val look = rememberListLook(liveScale)
     val sections = remember(appsByKey, hidden) {
         appsByKey.values.filter { it.key !in hidden }
             .sortedBy { it.label.lowercase() }
@@ -189,32 +305,37 @@ fun ListHome(
     var allMode by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     BackHandler(enabled = allMode) { allMode = false }
+    // Home (the gesture or button) closes the full list too.
+    val homePresses by HomeSignals.presses.collectAsStateWithLifecycle()
+    LaunchedEffect(homePresses) { allMode = false }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) allMode = false }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    // The letter of the first visible row, so the strip shows where the list is.
     val visibleLetter by remember(headerRow) {
         derivedStateOf {
             val first = listState.firstVisibleItemIndex
             headerRow.entries.lastOrNull { it.value <= first }?.key
         }
     }
+    val railWidth = 52.dp
 
     Box(modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = allMode,
             transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 16 }) togetherWith fadeOut(tween(150)) },
             label = "list-mode",
-            modifier = Modifier.fillMaxSize().padding(end = 52.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = if (look.railStart) railWidth else 0.dp, end = if (look.railStart) 0.dp else railWidth),
         ) { all ->
             if (all) {
-                AllAppsList(sections, listState, showIcons, generation)
+                AllAppsList(sections, listState, look, generation)
             } else {
                 FavoritesList(
-                    profile, favorites, items, appsByKey, showIcons, showClock, style, scale, generation, globalStyle, callbacks, onAddWidget,
+                    profile, favorites, items, appsByKey, look, generation, globalStyle, callbacks, onAddWidget,
                     Modifier.pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
@@ -239,12 +360,53 @@ fun ListHome(
         WaveRail(
             letters = letters,
             highlight = if (allMode) visibleLetter else null,
+            look = look,
             onLetter = { l ->
                 allMode = true
                 headerRow[l]?.let { row -> scope.launch { runCatching { listState.scrollToItem(row) } } }
             },
-            modifier = Modifier.align(Alignment.CenterEnd),
+            modifier = Modifier.align(if (look.railStart) Alignment.CenterStart else Alignment.CenterEnd).width(railWidth),
         )
+    }
+}
+
+/** One app in the list: icon and name, laid out by the List home settings. */
+@Composable
+private fun ListAppRow(
+    entry: AppEntry,
+    look: ListLook,
+    style: androidx.compose.ui.text.TextStyle,
+    iconSize: Dp,
+    generation: Int,
+    onClick: (LayoutCoordinates?) -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords[0] = it }
+            .pressable(onClick = { onClick(coords[0]) }, onLongClick = onLongClick, shape = MaterialTheme.shapes.large)
+            .padding(vertical = look.rowGap / 2, horizontal = 8.dp),
+        horizontalArrangement = look.rowArrangement,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (look.icons && !look.iconEnd) {
+            AppIcon(entry, iconSize, generation)
+            Spacer(Modifier.width(16.dp * look.scale))
+        }
+        WText(
+            look.text(entry.label),
+            style = style,
+            color = look.textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (look.icons && look.iconEnd) {
+            Spacer(Modifier.width(16.dp * look.scale))
+            AppIcon(entry, iconSize, generation)
+        }
     }
 }
 
@@ -255,10 +417,7 @@ private fun FavoritesList(
     favorites: List<String>,
     items: List<HomeItem>,
     appsByKey: Map<String, AppEntry>,
-    showIcons: Boolean,
-    showClock: Boolean,
-    style: androidx.compose.ui.text.TextStyle,
-    scale: Float,
+    look: ListLook,
     generation: Int,
     globalStyle: com.pridgey.homeslice.widgets.WidgetStyle,
     callbacks: GridCallbacks,
@@ -270,34 +429,33 @@ private fun FavoritesList(
     val open = rememberOpener()
     val view = LocalView.current
     val byId = remember(items) { items.associateBy { "w:${it.id}" } }
-    Column(modifier.fillMaxSize().padding(start = 24.dp)) {
-        if (showClock) ListClock()
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+    val edgeStart = if (look.align == "END") 8.dp else look.margin
+    val edgeEnd = if (look.align == "END") look.margin else 8.dp
+    Column(
+        modifier.fillMaxSize().padding(start = edgeStart, end = edgeEnd),
+        horizontalAlignment = look.columnAlignment,
+    ) {
+        if (look.clock) ListClock(look)
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = when (look.vPos) {
+                "TOP" -> Arrangement.Top
+                "BOTTOM" -> Arrangement.Bottom
+                else -> Arrangement.Center
+            },
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
+        ) {
             itemsIndexed(favorites, key = { _, k -> k }) { index, key ->
                 val widget = byId[key]
                 if (widget != null) {
-                    ListWidgetRow(profile, widget, index, favorites, globalStyle, callbacks, onAddWidget, scale, Modifier.animateItem())
+                    ListWidgetRow(profile, widget, index, favorites, globalStyle, callbacks, onAddWidget, look, Modifier.animateItem())
                     return@itemsIndexed
                 }
                 val entry = appsByKey[key] ?: return@itemsIndexed
                 var menu by remember { mutableStateOf(false) }
                 var more by remember { mutableStateOf(false) }
-                val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
                 Box(Modifier.animateItem()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .onGloballyPositioned { coords[0] = it }
-                            .pressable(onClick = { open(entry, coords[0]) }, onLongClick = { menu = true }, shape = MaterialTheme.shapes.large)
-                            .padding(vertical = 10.dp * scale, horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (showIcons) {
-                            AppIcon(entry, 36.dp * scale, generation)
-                            Spacer(Modifier.width(16.dp * scale))
-                        }
-                        WText(entry.label, style = style.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    ListAppRow(entry, look, look.label, look.iconSize, generation, onClick = { open(entry, it) }, onLongClick = { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, -1) })
                         if (index < favorites.lastIndex) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, 1) })
@@ -312,8 +470,8 @@ private fun FavoritesList(
             if (favorites.isEmpty()) {
                 item {
                     WText(
-                        "Touch the letters on the right to find any app, then long-press it and choose Add to home to list it here. Long-press empty space to add widgets.",
-                        style = MaterialTheme.typography.bodyLarge.merge(OnWallpaperText),
+                        "Touch the letters to find any app, then long-press it and choose Add to home to list it here. Long-press empty space to add widgets.",
+                        style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.padding(end = 16.dp),
                     )
                 }
@@ -322,7 +480,7 @@ private fun FavoritesList(
     }
 }
 
-/** A widget in the list: shown at the height you pick, with its own long-press menu. */
+/** A widget in the list: fitted to its content (or a fixed size), lined up with the apps. */
 @Composable
 private fun ListWidgetRow(
     profile: HomeProfile,
@@ -332,7 +490,7 @@ private fun ListWidgetRow(
     globalStyle: com.pridgey.homeslice.widgets.WidgetStyle,
     callbacks: GridCallbacks,
     onAddWidget: () -> Unit,
-    scale: Float,
+    look: ListLook,
     modifier: Modifier,
 ) {
     val s = LocalActions.current.app.settings
@@ -348,17 +506,15 @@ private fun ListWidgetRow(
         else -> remember(item) { listAutoHeight(context, item) } + (style.margin * 2).dp
     }
     val key = "w:${item.id}"
-    // Line the widget's edge up with the app icons below (rows are inset 8 dp), and use the
-    // same spacing as the app rows.
+    // Line the widget's edge up with the app icons (rows are inset 8 dp).
     val inset = (8 - style.margin).coerceAtLeast(0).dp
-    // Fitted widgets get a little more breathing room than fixed sizes.
-    val gap = if (size == "AUTO") 18.dp * scale else 8.dp * scale
-    Box(modifier.fillMaxWidth().padding(start = inset, end = 8.dp, top = gap, bottom = gap)) {
+    val gap = if (size == "AUTO") look.widgetGap else look.widgetGap / 2
+    Box(modifier.fillMaxWidth().padding(start = inset, end = inset, top = gap, bottom = gap)) {
         HomeWidgetContent(item, style, callbacks, onLongPress = { menu = true }, modifier = Modifier.fillMaxWidth().height(height))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             listOf("AUTO" to "Fit content", "S" to "Small", "M" to "Medium", "L" to "Large").forEach { (k, name) ->
                 DropdownMenuItem(
-                    text = { Text(if (k == size) "$name \u2713" else name) },
+                    text = { Text(if (k == size) "$name ✓" else name) },
                     onClick = { menu = false; store.updateOptions(item.id) { it + ("list_h" to k) } },
                 )
             }
@@ -412,45 +568,37 @@ private fun listAutoHeight(context: android.content.Context, item: HomeItem): Dp
 private fun AllAppsList(
     sections: Map<Char, List<AppEntry>>,
     state: androidx.compose.foundation.lazy.LazyListState,
-    showIcons: Boolean,
+    look: ListLook,
     generation: Int,
 ) {
     val open = rememberOpener()
     val view = LocalView.current
+    // The full list is a little smaller than favourites, so more fits.
+    val style = look.label.copy(fontSize = look.label.fontSize * 0.85f, lineHeight = look.label.lineHeight * 0.85f)
+    val edgeStart = if (look.align == "END") 8.dp else look.margin
+    val edgeEnd = if (look.align == "END") look.margin else 8.dp
     LazyColumn(
         state = state,
-        modifier = Modifier.fillMaxSize().padding(start = 24.dp),
+        modifier = Modifier.fillMaxSize().padding(start = edgeStart, end = edgeEnd),
+        horizontalAlignment = look.columnAlignment,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 48.dp),
     ) {
         sections.forEach { (letter, apps) ->
             item(key = "h$letter") {
                 Text(
                     letter.toString(),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.titleMedium.copy(shadow = shadowFor(look.accent)),
+                    color = look.accent,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp, start = 4.dp),
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp, start = 8.dp, end = 8.dp),
                 )
             }
             apps.forEach { entry ->
                 item(key = entry.key) {
                     var more by remember { mutableStateOf(false) }
-                    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
                     Box {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .onGloballyPositioned { coords[0] = it }
-                                .pressable(onClick = { open(entry, coords[0]) }, onLongClick = { more = true }, shape = MaterialTheme.shapes.large)
-                                .padding(vertical = 8.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (showIcons) {
-                                AppIcon(entry, 32.dp, generation)
-                                Spacer(Modifier.width(14.dp))
-                            }
-                            WText(entry.label, style = MaterialTheme.typography.titleLarge.merge(OnWallpaperText), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        ListAppRow(entry, look.copy(rowGap = look.rowGap * 0.8f), style, look.iconSize * 0.9f, generation,
+                            onClick = { open(entry, it) }, onLongClick = { more = true })
                         AppMenu(entry, more, onDismiss = { more = false }, source = LaunchSource(view, null))
                     }
                 }
@@ -460,7 +608,7 @@ private fun AllAppsList(
 }
 
 @Composable
-private fun ListClock() {
+private fun ListClock(look: ListLook) {
     val context = LocalContext.current
     val now by produceState(Date()) {
         while (true) {
@@ -472,34 +620,45 @@ private fun ListClock() {
         Modifier
             .padding(top = 28.dp, bottom = 12.dp)
             .clip(MaterialTheme.shapes.large)
-            .clickable {
+            .pressable(onClick = {
                 runCatching {
                     context.startActivity(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
-            }
-            .padding(4.dp),
+            }, shape = MaterialTheme.shapes.large)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalAlignment = look.columnAlignment,
     ) {
         val is24 = android.text.format.DateFormat.is24HourFormat(context)
+        val timeStyle = when (look.clockSize) {
+            "S" -> MaterialTheme.typography.displaySmall
+            "M" -> MaterialTheme.typography.displayMedium
+            else -> MaterialTheme.typography.displayLarge
+        }
         WText(
             SimpleDateFormat(if (is24) "HH:mm" else "h:mm", Locale.getDefault()).format(now),
-            style = MaterialTheme.typography.displayLarge.merge(OnWallpaperText),
+            style = timeStyle.copy(fontFamily = look.label.fontFamily),
+            color = look.textColor,
             fontWeight = FontWeight.Light,
         )
-        WText(
-            SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(now),
-            style = MaterialTheme.typography.titleMedium.merge(OnWallpaperText),
-        )
+        if (look.clockDate) {
+            WText(
+                look.text(SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(now)),
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = look.label.fontFamily),
+                color = look.textColor,
+            )
+        }
     }
 }
 
 /**
  * The A–Z strip. Letters near your finger swell and lean out in a wave; the letter under it is
- * reported as you slide (with a tick), and a tap reports it too.
+ * reported as you slide (with a tick, if enabled), and a tap reports it too.
  */
 @Composable
 private fun WaveRail(
     letters: List<Char>,
     highlight: Char?,
+    look: ListLook,
     onLetter: (Char) -> Unit,
     modifier: Modifier,
 ) {
@@ -508,8 +667,11 @@ private fun WaveRail(
     var touchY by remember { mutableStateOf<Float?>(null) }
     var railHeight by remember { mutableIntStateOf(1) }
     var current by remember { mutableStateOf<Char?>(null) }
-    val reach = with(density) { 36.dp.toPx() }
+    val reach = with(density) { 36.dp.toPx() } * (if (look.railStart) -1f else 1f)
     val report by androidx.compose.runtime.rememberUpdatedState(onLetter)
+    val faint by androidx.compose.animation.core.animateFloatAsState(
+        if (look.railFaint && touchY == null) 0.35f else 1f, tween(250), label = "rail-faint",
+    )
 
     fun letterAt(y: Float): Char? =
         letters.getOrNull(((y / railHeight) * letters.size).toInt().coerceIn(0, (letters.size - 1).coerceAtLeast(0)))
@@ -517,9 +679,9 @@ private fun WaveRail(
     Box(
         modifier
             .fillMaxHeight(0.82f)
-            .width(48.dp)
+            .graphicsLayer { alpha = faint }
             .onGloballyPositioned { railHeight = it.size.height.coerceAtLeast(1) }
-            .pointerInput(letters) {
+            .pointerInput(letters, look.haptics) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     fun at(y: Float) {
@@ -527,7 +689,7 @@ private fun WaveRail(
                         val l = letterAt(y) ?: return
                         if (l != current) {
                             current = l
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (look.haptics) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             report(l)
                         }
                     }
@@ -555,8 +717,8 @@ private fun WaveRail(
                 val active = l == current || (touchY == null && l == highlight)
                 WText(
                     l.toString(),
-                    style = MaterialTheme.typography.labelMedium.merge(OnWallpaperText),
-                    color = if (active) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (active) look.accent else look.textColor,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     modifier = Modifier.graphicsLayer {
                         val k = 1f + 1.3f * wave

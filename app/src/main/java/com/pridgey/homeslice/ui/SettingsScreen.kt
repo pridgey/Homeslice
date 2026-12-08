@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Phone
@@ -87,6 +88,7 @@ import kotlin.math.roundToInt
 /** The pages of settings. */
 enum class SettingsPage(val title: String, val icon: ImageVector) {
     HOME("Home screen", Icons.Filled.Home),
+    LIST("List home", Icons.Filled.Menu),
     FOLD("Folded & unfolded", Icons.Filled.Phone),
     WALLPAPER("Wallpaper", Icons.Filled.Star),
     WIDGETS("Widgets", Icons.Filled.AccountBox),
@@ -112,7 +114,17 @@ fun SettingsScreen(
     val app = LocalActions.current.app
     val s = app.settings
     var page by remember { mutableStateOf(startPage) }
-    BackHandler(enabled = page != null && startPage == null) { page = null }
+    // A page opened from another page (List home from Home screen) goes back to it.
+    var parent by remember { mutableStateOf<SettingsPage?>(null) }
+    fun back(): Boolean {
+        val p = parent
+        return when {
+            p != null && page != p -> { page = p; parent = null; true }
+            page != null && startPage == null -> { page = null; true }
+            else -> false
+        }
+    }
+    BackHandler(enabled = (parent != null && page != parent) || (page != null && startPage == null)) { back() }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         AnimatedContent(
             targetState = page,
@@ -126,8 +138,8 @@ fun SettingsScreen(
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 // Top bar
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { if (current == null || startPage != null) onClose() else page = null }) {
-                        Icon(if (current == null) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    IconButton(onClick = { if (!back()) onClose() }) {
+                        Icon(if (current == null || (current == startPage && parent == null)) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                     Text(
                         current?.title ?: "Settings",
@@ -146,7 +158,8 @@ fun SettingsScreen(
                 ) {
                     when (current) {
                         null -> SettingsHome(s) { page = it }
-                        SettingsPage.HOME -> HomePage(s, onEditHome)
+                        SettingsPage.HOME -> HomePage(s, onEditHome) { parent = SettingsPage.HOME; page = SettingsPage.LIST }
+                        SettingsPage.LIST -> ListHomeSettings(s)
                         SettingsPage.FOLD -> FoldPage(s)
                         SettingsPage.WALLPAPER -> Group(null) { WallpaperSettings(s) }
                         SettingsPage.WIDGETS -> WidgetsPage(s)
@@ -188,9 +201,13 @@ private fun SettingsHome(s: LauncherSettings, open: (SettingsPage) -> Unit) {
     val shape by s.iconShape.state.collectAsStateWithLifecycle()
     val gestures by s.gestureNav.state.collectAsStateWithLifecycle()
     val hidden by s.hiddenApps.state.collectAsStateWithLifecycle()
+    val lScale by s.listScale.state.collectAsStateWithLifecycle()
+    val lAccent by s.listAccent.state.collectAsStateWithLifecycle()
+    val listSummary = "${(lScale * 100).roundToInt()}% · accent " + when (lAccent) { "SYSTEM" -> "Material You"; "CUSTOM" -> "custom"; else -> "from wallpaper" }
     fun styleName(v: String) = when (v) { "LIST" -> "List"; "TILES" -> "Tiles"; else -> "Grid" }
     val summaries = mapOf(
         SettingsPage.HOME to "Unfolded: ${styleName(wide)} · Folded: ${styleName(narrow)}",
+        SettingsPage.LIST to listSummary,
         SettingsPage.FOLD to if (mode == "MIRRORED") "Same home on both screens" else "Separate homes for each screen",
         SettingsPage.WALLPAPER to if (wpMode == "OFF") "Using the phone's wallpaper" else {
             val n = com.pridgey.homeslice.wallpaper.WallpaperPlaylist.parse(wpItems).size
@@ -297,7 +314,7 @@ private fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun HomePage(s: LauncherSettings, onEditHome: () -> Unit) {
+private fun HomePage(s: LauncherSettings, onEditHome: () -> Unit, openList: () -> Unit) {
     val styles = listOf(
         "GRID" to ("Grid" to "Apps and widgets on a grid"),
         "LIST" to ("List" to "Favourite apps in big text; the letter strip opens every app"),
@@ -314,15 +331,8 @@ private fun HomePage(s: LauncherSettings, onEditHome: () -> Unit) {
     val narrowStyle by s.homeStyleNarrow.state.collectAsStateWithLifecycle()
     if (wideStyle == "LIST" || narrowStyle == "LIST") {
         Group("List") {
-            SwitchRow("Show app icons", null, s.listIcons)
-            SwitchRow("Show the clock", null, s.listClock)
-            val listScale by s.listScale.state.collectAsStateWithLifecycle()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Size", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Text("${(listScale * 100).roundToInt()}%", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Slider(value = listScale, onValueChange = { s.listScale.set(it) }, valueRange = 0.6f..1.8f)
-            Hint("You can also pinch the list on your home screen to resize it.")
+            Hint("Spacing, alignment, icons, type, colours, the clock and the letter strip are all in List home settings.")
+            FilledTonalButton(onClick = { openList() }) { Text("Customize List home") }
         }
     }
     if (wideStyle == "TILES" || narrowStyle == "TILES") {
