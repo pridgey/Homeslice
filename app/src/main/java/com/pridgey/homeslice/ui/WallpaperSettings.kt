@@ -138,7 +138,7 @@ fun WallpaperSettings(s: LauncherSettings) {
     val textMode by s.wallpaperTextMode.state.collectAsStateWithLifecycle()
     Chips(listOf("AUTO" to "Automatic", "LIGHT" to "Always light", "DARK" to "Always dark"), textMode) { s.wallpaperTextMode.set(it) }
     Text(
-        "Automatic looks at the wallpaper behind each label and the clock, and uses dark text over bright areas.",
+        "Automatic picks light or dark text for each wallpaper, tinted to match it.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

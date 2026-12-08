@@ -19,6 +19,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextStyle
@@ -37,60 +39,30 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
- * How bright the wallpaper is, region by region, so text on it can pick a colour that reads:
- * white with a shadow over dark parts, near-black with a soft glow over bright parts.
+ * The colour text should be on the current wallpaper: one choice per wallpaper (light or dark),
+ * tinted by the wallpaper's own colour so it sits in the picture instead of on top of it.
  */
-class LumaMap(
-    private val cols: Int,
-    private val rows: Int,
-    private val values: FloatArray,
-    /** The picture's width / height; it's shown centre-cropped, like the wallpaper. */
-    private val aspect: Float,
-) {
-    /** Average brightness (0 dark … 1 bright) behind [r], a rect in a [ww]x[wh] window. */
-    fun luma(r: Rect, ww: Float, wh: Float): Float {
-        if (cols == 1 && rows == 1) return values[0]
-        val screen = ww / wh.coerceAtLeast(1f)
-        val fx = if (aspect > screen) screen / aspect else 1f
-        val fy = if (aspect > screen) 1f else aspect / screen
-        fun col(x: Float) = ((0.5f + (x / ww - 0.5f) * fx) * cols).toInt().coerceIn(0, cols - 1)
-        fun row(y: Float) = ((0.5f + (y / wh - 0.5f) * fy) * rows).toInt().coerceIn(0, rows - 1)
-        var sum = 0f
-        var n = 0
-        for (cy in row(r.top)..row(r.bottom)) for (cx in col(r.left)..col(r.right)) {
-            sum += values[cy * cols + cx]
-            n++
-        }
-        return if (n == 0) 0.3f else sum / n
-    }
-
-    companion object {
-        fun uniform(l: Float) = LumaMap(1, 1, floatArrayOf(l), 1f)
-
-        fun of(bitmap: Bitmap, dim: Float): LumaMap {
-            val soft = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
-            val aspect = soft.width.toFloat() / soft.height.coerceAtLeast(1)
-            val cols = 24
-            val rows = (24 / aspect).toInt().coerceIn(8, 64)
-            val small = Bitmap.createScaledBitmap(soft, cols, rows, true)
-            val px = IntArray(cols * rows).also { small.getPixels(it, 0, cols, 0, 0, cols, rows) }
-            val values = FloatArray(px.size) { i -> luma(px[i]) * (1f - dim) }
-            return LumaMap(cols, rows, values, aspect)
-        }
-
-        fun luma(c: Int): Float {
-            val r = ((c shr 16) and 0xFF) / 255f
-            val g = ((c shr 8) and 0xFF) / 255f
-            val b = (c and 0xFF) / 255f
-            return 0.2126f * r + 0.7152f * g + 0.0722f * b
-        }
-    }
-}
+data class Tone(val dark: Boolean, val text: Color, val shadow: Shadow?)
 
 object WallpaperTone {
-    val map = MutableStateFlow<LumaMap?>(null)
+    val tone = MutableStateFlow(light(Color.White))
 
-    /** Works out the brightness map for whatever wallpaper is behind Homeslice now. */
+    private fun light(tint: Color) = Tone(
+        dark = false,
+        // Off-white with a hint of the wallpaper's colour.
+        text = lerp(Color.White, tint, 0.08f),
+        shadow = Shadow(color = Color.Black.copy(alpha = 0.32f), offset = Offset(0f, 1f), blurRadius = 14f),
+    )
+
+    private fun dark(tint: Color): Tone {
+        val hsl = FloatArray(3)
+        androidx.core.graphics.ColorUtils.colorToHSL(tint.toArgb(), hsl)
+        hsl[1] = hsl[1].coerceAtMost(0.4f)
+        hsl[2] = 0.13f
+        return Tone(dark = true, text = Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl)), shadow = null)
+    }
+
+    /** Measures the wallpaper behind Homeslice now and picks the tone. */
     suspend fun refresh(context: Context, s: LauncherSettings) {
         val next = withContext(Dispatchers.IO) {
             runCatching {
@@ -98,7 +70,7 @@ object WallpaperTone {
                 val items = WallpaperPlaylist.parse(s.wallpaperItems.value)
                 val item = items.getOrNull(s.wallpaperIndex.value.mod(items.size.coerceAtLeast(1))) ?: WallpaperPlaylist.DEFAULT
                 val dim = s.wallpaperDim.value
-                when (item.kind) {
+                val (luma, tint) = when (item.kind) {
                     WallpaperKind.SCENE -> {
                         val colors = if (item.palette == Palette.SYSTEM) {
                             intArrayOf(
@@ -107,30 +79,57 @@ object WallpaperTone {
                                 context.getColor(android.R.color.system_accent3_300),
                             )
                         } else item.palette.colors
-                        LumaMap.uniform(colors.map { LumaMap.luma(it) }.average().toFloat() * (1f - dim))
+                        colors.map { luma(it) }.average().toFloat() to Color(colors[1])
                     }
-                    else -> item.uri?.let { MediaThumbs.load(context, Uri.parse(it), 256) }
-                        ?.let { LumaMap.of(it.asAndroidBitmap(), dim) }
-                        ?: LumaMap.uniform(0.3f)
+                    else -> item.uri?.let { MediaThumbs.load(context, Uri.parse(it), 128) }?.let { measure(it.asAndroidBitmap()) }
+                        ?: (0.3f to Color.White)
                 }
-            }.onFailure { EventLog.log(EventLog.Tag.WALL, "couldn't measure wallpaper brightness: $it") }.getOrNull()
+                pick(luma * (1f - dim), tint)
+            }.onFailure { EventLog.log(EventLog.Tag.WALL, "couldn't measure the wallpaper: $it") }.getOrNull()
         }
-        map.value = next
+        if (next != null) tone.value = next
     }
 
-    private fun systemTone(context: Context): LumaMap {
+    /** Dark text only on clearly bright wallpapers; in-between ones keep light text. */
+    private fun pick(luma: Float, tint: Color) = if (luma > 0.6f) dark(tint) else light(tint)
+
+    /** Average brightness and colour of a picture. */
+    private fun measure(bitmap: Bitmap): Pair<Float, Color> {
+        val soft = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
+        val small = Bitmap.createScaledBitmap(soft, 24, 24, true)
+        val px = IntArray(24 * 24).also { small.getPixels(it, 0, 24, 0, 0, 24, 24) }
+        var l = 0f
+        var r = 0f
+        var g = 0f
+        var b = 0f
+        for (c in px) {
+            l += luma(c)
+            r += (c shr 16) and 0xFF
+            g += (c shr 8) and 0xFF
+            b += c and 0xFF
+        }
+        val n = px.size.toFloat()
+        return l / n to Color(r / n / 255f, g / n / 255f, b / n / 255f)
+    }
+
+    private fun luma(c: Int): Float {
+        val r = ((c shr 16) and 0xFF) / 255f
+        val g = ((c shr 8) and 0xFF) / 255f
+        val b = (c and 0xFF) / 255f
+        return 0.2126f * r + 0.7152f * g + 0.0722f * b
+    }
+
+    private fun systemTone(context: Context): Tone {
         val colors = WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+        val tint = colors?.primaryColor?.toArgb()?.let { Color(it) } ?: Color.White
         val darkText = colors != null && (colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
-        return LumaMap.uniform(if (darkText) 0.8f else 0.25f)
+        return if (darkText) dark(tint) else light(tint)
     }
 }
 
-private val LightOnDark = Shadow(color = Color.Black.copy(alpha = 0.55f), offset = Offset(0f, 1.5f), blurRadius = 6f)
-private val DarkOnLight = Shadow(color = Color.White.copy(alpha = 0.6f), offset = Offset(0f, 1f), blurRadius = 10f)
-
 /**
- * Text drawn straight on the wallpaper. With "Text on the wallpaper: Automatic" it looks at the
- * wallpaper right behind itself and switches between light and dark, fading between them.
+ * Text drawn straight on the wallpaper, in the wallpaper's tone (or the one chosen in settings).
+ * Labels get a medium weight, which reads better on photos than a heavier shadow.
  */
 @Composable
 fun WText(
@@ -145,31 +144,20 @@ fun WText(
 ) {
     val s = LocalActions.current.app.settings
     val mode by s.wallpaperTextMode.state.collectAsStateWithLifecycle()
-    val map by WallpaperTone.map.collectAsStateWithLifecycle()
-    val window = LocalItemPositions.current
-    var bounds by remember { mutableStateOf<Rect?>(null) }
-    val dark = when (mode) {
-        "LIGHT" -> false
-        "DARK" -> true
-        else -> {
-            val b = bounds
-            val m = map
-            b != null && m != null && m.luma(b, window.windowW, window.windowH) > 0.6f
-        }
+    val auto by WallpaperTone.tone.collectAsStateWithLifecycle()
+    val tone = when (mode) {
+        "LIGHT" -> if (auto.dark) Tone(false, Color(0xFFF7F7F9), Shadow(Color.Black.copy(alpha = 0.32f), Offset(0f, 1f), 14f)) else auto
+        "DARK" -> if (!auto.dark) Tone(true, Color(0xFF17181C), null) else auto
+        else -> auto
     }
-    val auto by animateColorAsState(if (dark) Color(0xFF16171B) else Color.White, tween(400), label = "wallpaper-text")
+    val animated by animateColorAsState(tone.text, tween(500), label = "wallpaper-text")
     Text(
         text,
-        style = style.copy(color = if (color != Color.Unspecified) color else auto, shadow = if (dark) DarkOnLight else LightOnDark),
-        fontWeight = fontWeight,
+        style = style.copy(color = if (color != Color.Unspecified) color else animated, shadow = tone.shadow),
+        fontWeight = fontWeight ?: style.fontWeight ?: FontWeight.Medium,
         maxLines = maxLines,
         overflow = overflow,
         textAlign = textAlign,
-        modifier = modifier.onGloballyPositioned { c ->
-            val r = c.boundsInRoot()
-            val old = bounds
-            // Only re-check after a real move, so scrolling doesn't churn.
-            if (old == null || abs(old.top - r.top) > 24f || abs(old.left - r.left) > 24f || abs(old.width - r.width) > 24f) bounds = r
-        },
+        modifier = modifier,
     )
 }
