@@ -290,35 +290,46 @@ internal fun rememberListLook(liveScale: Float): ListLook {
     )
 }
 
+/** What List home wants shaded behind it; drawn full-screen by [HomeScrimLayer]. */
+data class ScrimSpec(val strength: Float, val dark: Boolean, val align: String)
+
+object HomeScrim {
+    var spec by mutableStateOf<ScrimSpec?>(null)
+}
+
+/** Smoothstep-like falloff, so the shade has no visible start or end. */
+private fun falloff(base: Color, strength: Float, steps: Int = 10): Array<Pair<Float, Color>> =
+    Array(steps + 1) { i ->
+        val t = i / steps.toFloat()
+        val k = 1f - (t * t * (3f - 2f * t)) // 1 at the edge, easing to 0
+        t to base.copy(alpha = strength * k * k)
+    }
+
 /**
- * A soft shade over the wallpaper on the list's side of the screen, so text stays readable on
- * busy photos without boxing anything in. It fades out well before the far edge.
+ * The shade behind List home, drawn edge to edge over the whole screen (under the status bar
+ * and past the margins), so it never shows a boundary: dense at the list's edge, easing away to
+ * nothing past the middle, with a gentle lift at the top for the clock and status bar.
  */
 @Composable
-private fun ListScrim(look: ListLook, modifier: Modifier) {
-    val alpha by androidx.compose.animation.core.animateFloatAsState(look.scrim, tween(600), label = "list-scrim")
+fun HomeScrimLayer(modifier: Modifier = Modifier) {
+    val spec = HomeScrim.spec
+    var last by remember { mutableStateOf(spec) }
+    if (spec != null) last = spec
+    val shown = last ?: return
+    val alpha by androidx.compose.animation.core.animateFloatAsState(spec?.strength ?: 0f, tween(600), label = "home-scrim")
     if (alpha <= 0.001f) return
-    val base = if (look.scrimDark) Color.Black else Color.White
-    val strength = if (look.scrimDark) alpha else alpha * 0.85f
+    val base = if (shown.dark) Color.Black else Color.White
+    val strength = if (shown.dark) alpha else alpha * 0.85f
     Box(
-        modifier.drawBehind {
-            val stops = arrayOf(
-                0f to base.copy(alpha = strength),
-                0.45f to base.copy(alpha = strength * 0.7f),
-                0.85f to base.copy(alpha = 0f),
-            )
-            val brush = when (look.align) {
-                "END" -> Brush.horizontalGradient(*stops, startX = size.width, endX = 0f)
-                "CENTER" -> Brush.radialGradient(
-                    *stops,
-                    center = center,
-                    radius = size.maxDimension * 0.7f,
-                )
-                else -> Brush.horizontalGradient(*stops, startX = 0f, endX = size.width)
+        modifier.fillMaxSize().drawBehind {
+            val reach = size.width * 0.72f
+            val brush = when (shown.align) {
+                "END" -> Brush.horizontalGradient(*falloff(base, strength), startX = size.width, endX = size.width - reach)
+                "CENTER" -> Brush.radialGradient(*falloff(base, strength * 0.8f), center = center, radius = size.maxDimension * 0.6f)
+                else -> Brush.horizontalGradient(*falloff(base, strength), startX = 0f, endX = reach)
             }
             drawRect(brush)
-            // A little extra at the top for the clock and status bar.
-            drawRect(Brush.verticalGradient(0f to base.copy(alpha = strength * 0.5f), 0.3f to base.copy(alpha = 0f)))
+            drawRect(Brush.verticalGradient(*falloff(base, strength * 0.45f), startY = 0f, endY = size.height * 0.3f))
         },
     )
 }
@@ -379,9 +390,12 @@ fun ListHome(
     }
     val railWidth = 52.dp
 
+    DisposableEffect(look.scrim, look.scrimDark, look.align) {
+        HomeScrim.spec = ScrimSpec(look.scrim, look.scrimDark, look.align)
+        onDispose { HomeScrim.spec = null }
+    }
     androidx.compose.runtime.CompositionLocalProvider(LocalListLook provides look) {
     Box(modifier.fillMaxSize()) {
-        ListScrim(look, Modifier.matchParentSize())
         AnimatedContent(
             targetState = allMode,
             transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 16 }) togetherWith fadeOut(tween(150)) },

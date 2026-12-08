@@ -461,6 +461,7 @@ fun LauncherRoot(
         ) {
             val wallpaperMode by app.settings.wallpaperMode.state.collectAsStateWithLifecycle()
             if (wallpaperMode != "OFF") LauncherWallpaperSurface()
+            HomeScrimLayer()
             // The inset box excludes the keyboard on purpose: the keyboard sliding in shouldn't
             // re-plan the whole layout every frame. The drawer pads for it on its own.
             Box(
