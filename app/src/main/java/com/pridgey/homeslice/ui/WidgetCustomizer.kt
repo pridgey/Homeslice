@@ -385,6 +385,25 @@ private fun SearchOptions(o: Map<String, String>, setOption: (String, String?) -
     ToggleRow("Suggestions as you type", "From DuckDuckGo's autocomplete; what you type is sent to DuckDuckGo", o[so.SUGGEST] != "false") {
         setOption(so.SUGGEST, if (it) null else "false")
     }
+    Label("Design")
+    Choices(
+        listOf("AUTO" to "Automatic", "BAR" to "Search bar", "LIST" to "List"),
+        o[so.DESIGN] ?: "AUTO",
+    ) { setOption(so.DESIGN, if (it == "AUTO") null else it) }
+    Text(
+        when (o[so.DESIGN]) {
+            "LIST" -> "A line of text in List home's type, colours and spacing, with an accent underline."
+            "BAR" -> "A rounded search bar, everywhere."
+            else -> "The List design in List home, the search bar everywhere else."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (o[so.DESIGN] != "BAR") {
+        ToggleRow("Accent underline", "A fine line in the List accent colour", o[so.UNDERLINE] != "false") {
+            setOption(so.UNDERLINE, if (it) null else "false")
+        }
+    }
     Label("Bar height")
     Choices(listOf("S" to "Slim", "M" to "Medium", "L" to "Large", "FILL" to "Fill its space"), o[so.HEIGHT] ?: "M") { setOption(so.HEIGHT, it) }
     if ((o[so.HEIGHT] ?: "M") != "FILL") {

@@ -35,6 +35,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pridgey.homeslice.ui.pressable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -113,6 +116,15 @@ object SearchOpt {
     const val SHAPE = "bar_shape"         // PILL | ROUNDED
     const val BACKGROUND = "bar_bg"       // SOLID | SUBTLE | NONE
     const val SUGGEST = "suggest"         // "false" turns off suggestions
+    const val DESIGN = "design"           // AUTO (List look inside List home) | BAR | LIST
+    const val UNDERLINE = "underline"     // "false" hides the List look's accent line
+
+    /** Whether to draw the List look: asked for, or automatic and sitting in List home. */
+    fun listDesign(o: Map<String, String>, inList: Boolean): Boolean = when (o[DESIGN]) {
+        "LIST" -> true
+        "BAR" -> false
+        else -> inList
+    }
 
     fun engines(o: Map<String, String>): List<SearchEngine> =
         (o[ENGINES] ?: DEFAULT_ENGINES).split(',').mapNotNull { runCatching { SearchEngine.valueOf(it.trim()) }.getOrNull() }
@@ -162,6 +174,12 @@ fun WebSearchWidget(
     onSearchApps: () -> Unit,
     modifier: Modifier,
 ) {
+    val listLook = com.pridgey.homeslice.ui.LocalListLook.current
+    if (SearchOpt.listDesign(o, inList = listLook != null)) {
+        val savedScale by com.pridgey.homeslice.ui.LocalActions.current.app.settings.listScale.state.collectAsStateWithLifecycle()
+        ListSearchBar(o, onOptions, onSearchApps, listLook ?: com.pridgey.homeslice.ui.rememberListLook(savedScale), modifier)
+        return
+    }
     val engines = SearchOpt.engines(o)
     val engine = SearchOpt.current(o)
     var menu by remember { mutableStateOf(false) }
@@ -239,6 +257,120 @@ fun WebSearchWidget(
                 modifier = Modifier.weight(1f),
             )
             Icon(Icons.Filled.Search, null, tint = onSurface, modifier = Modifier.padding(end = 10.dp).size(22.dp))
+        }
+    }
+}
+
+/** Opens the search panel (or the app drawer's search) for this widget. */
+private fun startSearch(o: Map<String, String>, onOptions: ((Map<String, String>) -> Map<String, String>) -> Unit, onSearchApps: () -> Unit) {
+    val engine = SearchOpt.current(o)
+    if (engine == SearchEngine.APPS) {
+        onSearchApps()
+    } else {
+        SearchPanelRequest.current = SearchPanelArgs(
+            o = o,
+            start = engine,
+            onEngine = { e -> onOptions { it + (SearchOpt.ENGINE to e.name) } },
+            onSearchApps = onSearchApps,
+        )
+    }
+}
+
+/**
+ * The search widget in List home's language: no pill, just a line of list text with the search
+ * icon where app icons go, a hairline in the accent colour underneath, and the same type, colour,
+ * alignment and spacing as the apps around it. The icon switches engines.
+ */
+@Composable
+private fun ListSearchBar(
+    o: Map<String, String>,
+    onOptions: ((Map<String, String>) -> Map<String, String>) -> Unit,
+    onSearchApps: () -> Unit,
+    look: com.pridgey.homeslice.ui.ListLook,
+    modifier: Modifier,
+) {
+    val engines = SearchOpt.engines(o)
+    val engine = SearchOpt.current(o)
+    var menu by remember { mutableStateOf(false) }
+    val tone by com.pridgey.homeslice.ui.WallpaperTone.tone.collectAsStateWithLifecycle()
+    val ink = if (look.textColor == androidx.compose.ui.graphics.Color.Unspecified) tone.text else look.textColor
+    val underline = o[SearchOpt.UNDERLINE] != "false"
+    val iconBox = look.iconSize.value.coerceAtLeast(24f).dp
+    val label = look.text(if (engine == SearchEngine.APPS) "Search apps" else "Search ${SearchOpt.label(engine, o)}")
+    val iconSlot = @Composable {
+        Box {
+            Box(
+                Modifier
+                    .size(iconBox)
+                    .clip(CircleShape)
+                    .clickable(enabled = engines.size > 1) { menu = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = if (engines.size > 1) "Change search engine" else null,
+                    tint = look.accent,
+                    modifier = Modifier.size(iconBox * 0.72f),
+                )
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                engines.forEach { e ->
+                    DropdownMenuItem(
+                        text = { Text(SearchOpt.label(e, o), fontWeight = if (e == engine) FontWeight.Bold else FontWeight.Normal) },
+                        leadingIcon = { EngineBadge(e, o) },
+                        onClick = {
+                            menu = false
+                            onOptions { it + (SearchOpt.ENGINE to e.name) }
+                        },
+                    )
+                }
+            }
+        }
+    }
+    Column(modifier.fillMaxWidth(), horizontalAlignment = look.columnAlignment) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .pressable(onClick = { startSearch(o, onOptions, onSearchApps) }, shape = MaterialTheme.shapes.large)
+                .padding(vertical = look.rowGap / 2, horizontal = 8.dp),
+            horizontalArrangement = look.rowArrangement,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!look.iconEnd) {
+                iconSlot()
+                Spacer(Modifier.width(16.dp * look.scale))
+            }
+            com.pridgey.homeslice.ui.WText(
+                label,
+                style = look.label,
+                color = ink.copy(alpha = 0.62f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (look.iconEnd) {
+                Spacer(Modifier.width(16.dp * look.scale))
+                iconSlot()
+            }
+        }
+        if (underline) {
+            val a = look.accent
+            Box(
+                Modifier
+                    .padding(horizontal = 8.dp)
+                    .fillMaxWidth(if (look.align == "CENTER") 0.6f else 1f)
+                    .height(1.5.dp)
+                    .clip(CircleShape)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            when (look.align) {
+                                "END" -> listOf(a.copy(alpha = 0f), a.copy(alpha = 0.7f))
+                                "CENTER" -> listOf(a.copy(alpha = 0f), a.copy(alpha = 0.7f), a.copy(alpha = 0f))
+                                else -> listOf(a.copy(alpha = 0.7f), a.copy(alpha = 0f))
+                            },
+                        ),
+                    ),
+            )
         }
     }
 }

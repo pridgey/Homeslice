@@ -145,7 +145,10 @@ private fun rememberOpener(): (AppEntry, LayoutCoordinates?) -> Unit {
 // =====================================================================================
 
 /** Every List home option, resolved once and handed down. */
-private data class ListLook(
+/** Set inside List home so widgets (like the search bar) can take on its look. */
+internal val LocalListLook = androidx.compose.runtime.compositionLocalOf<ListLook?> { null }
+
+internal data class ListLook(
     val scale: Float,
     val rowGap: Dp,
     val widgetGap: Dp,
@@ -188,7 +191,7 @@ private data class ListLook(
 }
 
 @Composable
-private fun rememberListLook(liveScale: Float): ListLook {
+internal fun rememberListLook(liveScale: Float): ListLook {
     val s = LocalActions.current.app.settings
     val rowGap by s.listRowGap.state.collectAsStateWithLifecycle()
     val widgetGap by s.listWidgetGap.state.collectAsStateWithLifecycle()
@@ -322,6 +325,7 @@ fun ListHome(
     }
     val railWidth = 52.dp
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalListLook provides look) {
     Box(modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = allMode,
@@ -367,6 +371,7 @@ fun ListHome(
             },
             modifier = Modifier.align(if (look.railStart) Alignment.CenterStart else Alignment.CenterEnd).width(railWidth),
         )
+    }
     }
 }
 
@@ -497,8 +502,10 @@ private fun ListWidgetRow(
     val store = LocalActions.current.app.home
     var menu by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val size = item.options["list_h"] ?: "AUTO"
-    val style = item.style ?: globalStyle
+    val textLike = item.builtin == com.pridgey.homeslice.home.Builtin.SEARCH &&
+        com.pridgey.homeslice.widgets.SearchOpt.listDesign(item.options, inList = true)
+    val size = if (textLike) "AUTO" else item.options["list_h"] ?: "AUTO"
+    val style = if (textLike) com.pridgey.homeslice.widgets.WidgetStyle(padding = 0, margin = 0) else item.style ?: globalStyle
     val height = when (size) {
         "S" -> 110.dp
         "M" -> 200.dp
@@ -507,18 +514,27 @@ private fun ListWidgetRow(
     }
     val key = "w:${item.id}"
     // Line the widget's edge up with the app icons (rows are inset 8 dp).
-    val inset = (8 - style.margin).coerceAtLeast(0).dp
-    val gap = if (size == "AUTO") look.widgetGap else look.widgetGap / 2
+    val inset = if (textLike) 0.dp else (8 - style.margin).coerceAtLeast(0).dp
+    val gap = when {
+        textLike -> look.widgetGap / 3
+        size == "AUTO" -> look.widgetGap
+        else -> look.widgetGap / 2
+    }
     Box(modifier.fillMaxWidth().padding(start = inset, end = inset, top = gap, bottom = gap)) {
-        HomeWidgetContent(item, style, callbacks, onLongPress = { menu = true }, modifier = Modifier.fillMaxWidth().height(height))
+        HomeWidgetContent(
+            item, style, callbacks, onLongPress = { menu = true },
+            modifier = if (textLike) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().height(height),
+        )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            listOf("AUTO" to "Fit content", "S" to "Small", "M" to "Medium", "L" to "Large").forEach { (k, name) ->
-                DropdownMenuItem(
-                    text = { Text(if (k == size) "$name ✓" else name) },
-                    onClick = { menu = false; store.updateOptions(item.id) { it + ("list_h" to k) } },
-                )
+            if (!textLike) {
+                listOf("AUTO" to "Fit content", "S" to "Small", "M" to "Medium", "L" to "Large").forEach { (k, name) ->
+                    DropdownMenuItem(
+                        text = { Text(if (k == size) "$name ✓" else name) },
+                        onClick = { menu = false; store.updateOptions(item.id) { it + ("list_h" to k) } },
+                    )
+                }
+                HorizontalDivider()
             }
-            HorizontalDivider()
             if (index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, -1) })
             if (index < favorites.lastIndex) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, 1) })
             DropdownMenuItem(text = { Text("Customize") }, onClick = { menu = false; callbacks.onCustomize(item.id, null) })
