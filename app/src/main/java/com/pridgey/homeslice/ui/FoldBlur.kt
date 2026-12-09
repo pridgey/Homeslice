@@ -102,14 +102,22 @@ object FoldBlur {
      * edge and its right edge leads. Both are then turned with the screen.
      */
     fun place(folded: Boolean, rotation: Int) {
-        val h = if (folded) 0f else 0.5f
-        val s = if (folded) 1f else -1f
-        when (rotation) {
-            Surface.ROTATION_90 -> { axisY = true; hinge = 1f - h; side = -s }
-            Surface.ROTATION_180 -> { axisY = false; hinge = 1f - h; side = -s }
-            Surface.ROTATION_270 -> { axisY = true; hinge = h; side = s }
-            else -> { axisY = false; hinge = h; side = s }
+        // Edges of the panel in its natural orientation, clockwise: 0 left, 1 top, 2 right, 3 bottom.
+        // The inner screen's natural orientation is turned from how it's held open: its swinging
+        // panel (the left half, held normally) is its natural bottom half. On the cover screen
+        // the hinge is the natural left edge and the right edge leads.
+        val naturalEdge = if (folded) 2 else 3
+        val shift = when (rotation) {
+            Surface.ROTATION_90 -> 3
+            Surface.ROTATION_180 -> 2
+            Surface.ROTATION_270 -> 1
+            else -> 0
         }
+        val edge = (naturalEdge + shift) % 4 // the moving edge on screen now
+        axisY = edge == 1 || edge == 3
+        side = if (edge == 2 || edge == 3) 1f else -1f
+        hinge = if (folded) (if (side > 0f) 0f else 1f) else 0.5f
+        EventLog.log(EventLog.Tag.FOLD, "fold blur placed: rotation $rotation, moving edge ${listOf("left", "top", "right", "bottom")[edge]}")
     }
 
     fun set(value: Float) {
@@ -152,7 +160,7 @@ float2 warp(float2 p) {
 
 half4 main(float2 p) {
     float d = foldD(p);
-    float r = fold * d * d * 0.07 * mix(size.x, size.y, axisY);
+    float r = fold * d * d * d * 0.09 * mix(size.x, size.y, axisY);
     half4 c;
     if (r < 0.5) {
         c = content.eval(warp(p));

@@ -428,7 +428,7 @@ object Shaders {
         }
         float foldRadius(vec2 uv) {
             float d = foldD(uv);
-            return uFold * d * d * 0.07;
+            return uFold * d * d * d * 0.09;
         }
     """
 
