@@ -55,6 +55,10 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
     private var next: Layer? = null
     private var nextId = Long.MIN_VALUE
     private var fadeStart = 0L
+    private var foldBlur = 0f
+    private var foldHinge = 0.5f
+    private var foldSide = -1f
+    private var foldAxisY = false
     private var zoomFrom = 1f
     private var zoomStart = 0L
     private var zoomMs = 0L
@@ -171,6 +175,21 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
                 gl.post {
                     if (abs(progress - drawer) > 0.005f) {
                         drawer = progress
+                        requestFrame()
+                    }
+                }
+            }
+            WallpaperPlaylist.CMD_FOLD_BLUR -> {
+                val strength = (extras?.getFloat("strength") ?: 0f).coerceIn(0f, 1f)
+                val hinge = extras?.getFloat("hinge", 0.5f) ?: 0.5f
+                val side = extras?.getFloat("side", -1f) ?: -1f
+                val axisY = extras?.getBoolean("axisY", false) ?: false
+                gl.post {
+                    if (strength != foldBlur || hinge != foldHinge || side != foldSide || axisY != foldAxisY) {
+                        foldAxisY = axisY
+                        foldBlur = strength
+                        foldHinge = hinge
+                        foldSide = side
                         requestFrame()
                     }
                 }
@@ -327,7 +346,10 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
             1f
         }
         val zoom = zoomAnim.coerceAtLeast(1f) * (1f + drawer * 0.06f)
-        val frame = FrameInfo(core.width, core.height, ((now - t0) / 1000f) % 3600f, zoom, settings.wallpaperDim.value.coerceIn(0f, 0.8f))
+        val frame = FrameInfo(
+            core.width, core.height, ((now - t0) / 1000f) % 3600f, zoom, settings.wallpaperDim.value.coerceIn(0f, 0.8f),
+            fold = foldBlur, hinge = foldHinge, side = foldSide, axisY = foldAxisY,
+        )
 
         android.opengl.GLES20.glClearColor(0f, 0f, 0f, 1f)
         android.opengl.GLES20.glClear(android.opengl.GLES20.GL_COLOR_BUFFER_BIT)

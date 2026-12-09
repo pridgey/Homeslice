@@ -147,6 +147,12 @@ class FrameInfo(
     /** 1 = normal; above 1 zooms in about the centre. */
     val zoom: Float,
     val dim: Float,
+    /** Fold blur: 0 none to 1 full, where the hinge is (0..1 across), and which side moves (-1 left, +1 right). */
+    val fold: Float = 0f,
+    val hinge: Float = 0.5f,
+    val side: Float = -1f,
+    /** The hinge runs across the screen (landscape) rather than down it. */
+    val axisY: Boolean = false,
 )
 
 /** One wallpaper on screen. */
@@ -202,6 +208,11 @@ abstract class Layer {
             GLES20.glUniform1f(p.u("uZoom"), f.zoom)
             GLES20.glUniform1f(p.u("uAlpha"), alpha)
             GLES20.glUniform1f(p.u("uDim"), f.dim)
+            GLES20.glUniform1f(p.u("uFold"), f.fold)
+            GLES20.glUniform1f(p.u("uHinge"), f.hinge)
+            GLES20.glUniform1f(p.u("uSide"), f.side)
+            GLES20.glUniform1f(p.u("uAxisY"), if (f.axisY) 1f else 0f)
+            GLES20.glUniform1f(p.u("uAspect"), f.width.toFloat() / f.height.coerceAtLeast(1))
         }
     }
 }
@@ -364,8 +375,8 @@ class SceneLayer(scene: Scene, private val colors: IntArray) : Layer() {
 object Shaders {
     val VERTEX = """
         attribute vec2 aPos;
-        uniform mat4 uTex;
-        uniform float uZoom;
+        uniform highp mat4 uTex;
+        uniform highp float uZoom;
         varying vec2 vUv;
         varying vec2 vTex;
         void main() {
@@ -384,14 +395,68 @@ object Shaders {
         #endif
     """
 
+    /**
+     * The fold blur, shared by every wallpaper. The hinge stays sharp; toward the moving edge the
+     * picture softens (blur rising with the square of the distance), darkens and stretches a
+     * little, as if the panel were swinging toward you. uFold takes it from 0 (off) to 1.
+     */
+    private const val FOLD_HEAD = """
+        varying vec2 vUv;
+        uniform highp mat4 uTex;
+        uniform highp float uZoom;
+        uniform float uFold;
+        uniform float uHinge;
+        uniform float uSide;
+        uniform float uAspect;
+        uniform float uAxisY;
+        float foldD(vec2 uv) {
+            float span = uSide > 0.0 ? 1.0 - uHinge : uHinge;
+            float t = mix(uv.x, uv.y, uAxisY);
+            return clamp((t - uHinge) * uSide / max(span, 0.001), 0.0, 1.0);
+        }
+        vec2 foldUv(vec2 uv) {
+            float d = foldD(uv);
+            vec2 h = mix(vec2(uHinge, 0.5), vec2(0.5, uHinge), uAxisY);
+            vec2 k = mix(vec2(1.0 - uFold * 0.16 * d, 1.0 - uFold * 0.07 * d), vec2(1.0 - uFold * 0.07 * d, 1.0 - uFold * 0.16 * d), uAxisY);
+            uv = h + (uv - h) * k;
+            vec2 z = (uv - 0.5) / uZoom + 0.5;
+            return (uTex * vec4(z, 0.0, 1.0)).xy;
+        }
+        float foldShade(vec2 uv) {
+            float d = foldD(uv);
+            return 1.0 - uFold * 0.55 * pow(d, 1.4);
+        }
+        float foldRadius(vec2 uv) {
+            float d = foldD(uv);
+            return uFold * d * d * 0.07;
+        }
+    """
+
+    /** 16 samples on a golden-angle spiral: a smooth disc blur in one pass. */
+    private fun sampled(sampler: String) = """
+        vec3 sampleFold(vec2 uv) {
+            float r = foldRadius(uv);
+            if (r < 0.0006) return texture2D($sampler, foldUv(uv)).rgb;
+            vec3 c = vec3(0.0);
+            for (int i = 0; i < 16; i++) {
+                float a = float(i) * 2.39996;
+                float rr = r * sqrt((float(i) + 0.5) / 16.0);
+                vec2 o = vec2(cos(a), sin(a) * uAspect) * rr;
+                c += texture2D($sampler, foldUv(uv + o)).rgb;
+            }
+            return c / 16.0;
+        }
+    """
+
     val PHOTO = """
         $PRECISION
-        varying vec2 vTex;
+        $FOLD_HEAD
         uniform sampler2D uImage;
         uniform float uAlpha;
         uniform float uDim;
+        ${sampled("uImage")}
         void main() {
-            vec3 c = texture2D(uImage, vTex).rgb * (1.0 - uDim);
+            vec3 c = sampleFold(vUv) * foldShade(vUv) * (1.0 - uDim);
             gl_FragColor = vec4(c, 1.0) * uAlpha;
         }
     """.trimIndent()
@@ -399,12 +464,13 @@ object Shaders {
     val VIDEO = """
         #extension GL_OES_EGL_image_external : require
         $PRECISION
-        varying vec2 vTex;
+        $FOLD_HEAD
         uniform samplerExternalOES uImage;
         uniform float uAlpha;
         uniform float uDim;
+        ${sampled("uImage")}
         void main() {
-            vec3 c = texture2D(uImage, vTex).rgb * (1.0 - uDim);
+            vec3 c = sampleFold(vUv) * foldShade(vUv) * (1.0 - uDim);
             gl_FragColor = vec4(c, 1.0) * uAlpha;
         }
     """.trimIndent()
@@ -432,17 +498,18 @@ object Shaders {
             for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.0; a *= 0.5; }
             return v;
         }
-        vec2 coords() { return (vTex - 0.5) * vec2(uRes.x / uRes.y, 1.0); }
+        vec2 coords() { return (foldUv(vUv) - 0.5) * vec2(uRes.x / uRes.y, 1.0); }
     """
 
     private fun wrap(body: String) = """
         $PRECISION
+        $FOLD_HEAD
         $SCENE_HEAD
         void main() {
             vec2 p = coords();
             vec3 col = vec3(0.0);
             $body
-            gl_FragColor = vec4(col * (1.0 - uDim), 1.0) * uAlpha;
+            gl_FragColor = vec4(col * foldShade(vUv) * (1.0 - uDim), 1.0) * uAlpha;
         }
     """.trimIndent()
 

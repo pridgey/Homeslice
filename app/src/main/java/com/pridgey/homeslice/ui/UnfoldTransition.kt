@@ -1,6 +1,7 @@
 package com.pridgey.homeslice.ui
 
 import android.os.Bundle
+import android.view.Surface
 import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
@@ -45,6 +46,8 @@ class UnfoldTransition(
     private val fromW: Float,
     private val fromH: Float,
     val durationMs: Int,
+    /** BLOOM moves the items; DUO blurs the screen in place. */
+    val style: String = "BLOOM",
 ) {
     val progress = Animatable(0f)
 
@@ -87,6 +90,7 @@ fun Modifier.unfoldItem(id: Long): Modifier = composed {
         }
         .graphicsLayer {
             val t = transition ?: return@graphicsLayer
+            if (t.style == "DUO") return@graphicsLayer
             val p = t.progress.value
             val now = here[0] ?: return@graphicsLayer
             if (p >= 1f) return@graphicsLayer
@@ -126,7 +130,7 @@ fun rememberUnfoldTransition(folded: Boolean, positions: ItemPositions, settings
         val previous = positions.lastFolded
         positions.lastFolded = folded
         val style = settings.unfoldAnimation.value
-        if (previous == null || previous == folded || style == "OFF" || positions.rects.isEmpty()) {
+        if (previous == null || previous == folded || style == "OFF" || (style != "DUO" && positions.rects.isEmpty())) {
             null
         } else {
             val ms = when (settings.unfoldSpeed.value) {
@@ -134,12 +138,21 @@ fun rememberUnfoldTransition(folded: Boolean, positions: ItemPositions, settings
                 "SLOW" -> 1000
                 else -> 650
             }
-            UnfoldTransition(unfolding = !folded, from = HashMap(positions.rects), fromW = positions.windowW, fromH = positions.windowH, durationMs = ms)
+            if (style == "DUO") {
+                // Blurred from the very first frame on the new screen.
+                FoldBlur.place(folded, view.display?.rotation ?: Surface.ROTATION_0)
+                FoldBlur.set(1f)
+            }
+            UnfoldTransition(unfolding = !folded, from = HashMap(positions.rects), fromW = positions.windowW, fromH = positions.windowH, durationMs = ms, style = style)
         }
     }
     LaunchedEffect(transition) {
         val t = transition ?: return@LaunchedEffect
-        EventLog.log(EventLog.Tag.LAYOUT, "unfold animation: ${if (t.unfolding) "unfolding" else "folding"}, ${t.durationMs} ms")
+        EventLog.log(EventLog.Tag.LAYOUT, "unfold animation (${t.style}): ${if (t.unfolding) "unfolding" else "folding"}, ${t.durationMs} ms")
+        if (t.style == "DUO") {
+            runFoldBlur(t)
+            return@LaunchedEffect
+        }
         val extras = Bundle().apply { putLong("duration", t.durationMs + 200L) }
         InLauncherWallpaper.player?.command(WallpaperPlaylist.CMD_FOLD, 0, if (t.unfolding) 1 else 0, extras)
         delay(60) // let the new screen draw its first frame
@@ -147,6 +160,40 @@ fun rememberUnfoldTransition(folded: Boolean, positions: ItemPositions, settings
     }
     return transition
 }
+
+/**
+ * Clears the fold blur as the phone opens (or closes). With a hinge sensor the blur follows the
+ * hinge, easing off as the panel comes flat (or shut), with a time limit so a half-open phone
+ * doesn't stay blurred. Without one it eases off on a timer. It only ever clears, never returns.
+ */
+private suspend fun runFoldBlur(t: UnfoldTransition) {
+    val start = android.os.SystemClock.uptimeMillis()
+    val timedMs = t.durationMs * 1.4f
+    var last = 1f
+    try {
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { }
+            val elapsed = (android.os.SystemClock.uptimeMillis() - start).toFloat()
+            val angle = HingeAngle.fresh()
+            val timed = 1f - easeOutCubic(((elapsed - 40f) / timedMs).coerceIn(0f, 1f))
+            val s = if (angle != null) {
+                val byHinge = if (t.unfolding) (168f - angle) / 110f else angle / 50f
+                val limit = if (elapsed < 900f) 1f else 1f - easeOutCubic(((elapsed - 900f) / 700f).coerceIn(0f, 1f))
+                // Never sharper than the timer would be at the start, so a quick flip still shows it.
+                minOf(byHinge.coerceIn(0f, 1f).coerceAtLeast(if (elapsed < 120f) timed else 0f), limit)
+            } else {
+                timed
+            }
+            last = minOf(last, s)
+            FoldBlur.set(last)
+            if (last <= 0.001f) break
+        }
+    } finally {
+        FoldBlur.set(0f)
+    }
+}
+
+private fun easeOutCubic(x: Float): Float = 1f - (1f - x) * (1f - x) * (1f - x)
 
 /** Tells the Homeslice wallpaper how far the app drawer is open, so it can zoom with it. */
 fun sendDrawerToWallpaper(progress: Float) {

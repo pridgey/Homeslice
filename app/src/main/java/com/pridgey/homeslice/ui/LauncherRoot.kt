@@ -462,11 +462,14 @@ fun LauncherRoot(
             val wallpaperMode by app.settings.wallpaperMode.state.collectAsStateWithLifecycle()
             if (wallpaperMode != "OFF") LauncherWallpaperSurface()
             HomeScrimLayer()
+            val unfoldStyle by app.settings.unfoldAnimation.state.collectAsStateWithLifecycle()
+            TrackHinge(enabled = unfoldStyle == "DUO")
             // The inset box excludes the keyboard on purpose: the keyboard sliding in shouldn't
             // re-plan the whole layout every frame. The drawer pads for it on its own.
             Box(
                 Modifier
                     .fillMaxSize()
+                    .foldBlur()
                     .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInWindow()

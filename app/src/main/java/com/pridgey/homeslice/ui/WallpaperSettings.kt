@@ -153,7 +153,14 @@ fun WallpaperSettings(s: LauncherSettings) {
 fun UnfoldAnimationSettings(s: LauncherSettings) {
     Label2("Unfold animation")
     val style by s.unfoldAnimation.state.collectAsStateWithLifecycle()
-    Chips(listOf("BLOOM" to "Bloom", "OFF" to "Off"), style) { s.unfoldAnimation.set(it) }
+    Chips(listOf("DUO" to "Fold blur", "BLOOM" to "Bloom", "OFF" to "Off"), style) { s.unfoldAnimation.set(it) }
+    if (style == "DUO") {
+        Text(
+            "The screen softens and darkens toward the edge that's moving, then comes into focus as the phone opens or closes, following the hinge.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     if (style != "OFF") {
         val speed by s.unfoldSpeed.state.collectAsStateWithLifecycle()
         Chips(listOf("FAST" to "Fast", "NORMAL" to "Normal", "SLOW" to "Slow"), speed) { s.unfoldSpeed.set(it) }

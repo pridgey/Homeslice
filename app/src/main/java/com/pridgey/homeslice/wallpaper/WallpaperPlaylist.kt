@@ -140,5 +140,6 @@ object WallpaperPlaylist {
     /** Commands the launcher sends the wallpaper player. */
     const val CMD_FOLD = "com.pridgey.homeslice.FOLD"      // z = 1 unfolded, 0 folded
     const val CMD_DRAWER = "com.pridgey.homeslice.DRAWER"  // x = drawer progress 0..1
+    const val CMD_FOLD_BLUR = "com.pridgey.homeslice.FOLD_BLUR" // extras: strength, hinge, side
     const val CMD_NEXT = "com.pridgey.homeslice.NEXT"      // show the next wallpaper now
 }
