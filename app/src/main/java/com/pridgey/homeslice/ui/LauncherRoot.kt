@@ -476,124 +476,127 @@ fun LauncherRoot(
                         innerInWindow = Rect(b.left.roundToInt(), b.top.roundToInt(), b.right.roundToInt(), b.bottom.roundToInt())
                     },
             ) {
-                val area = shownArea
-                if (!area.isEmpty) {
-                    Box(
-                        Modifier
-                            .offset { IntOffset(area.left, area.top) }
-                            .size(with(density) { area.width().toDp() }, with(density) { area.height().toDp() })
-                            .graphicsLayer {
-                                translationX = slide.value.x
-                                translationY = slide.value.y
-                            }
-                            .onSizeChanged { areaHeightPx = it.height.toFloat().coerceAtLeast(1f) },
-                    ) {
-                        HomeScreen(
-                            layouts = layouts,
-                            appsByKey = appsByKey,
-                            generation = generation,
-                            isDefaultHome = defaultHome,
-                            onRequestDefaultHome = onRequestDefaultHome,
-                            folded = folded,
-                            editMode = editMode,
-                            editProfile = editProfile,
-                            onEditProfile = { editProfile = it },
-                            onShownProfile = { shownProfile.value = it },
-                            onExitEdit = { editMode = false },
-                            onAddWidget = {
-                                pickerStack = null
-                                pickerOpen = true
-                            },
-                            onSearch = { openDrawer(focusSearch = true) },
-                            onOpenMenu = { menuOpen = true },
-                            callbacks = gridCallbacks,
-                            modifier = Modifier
-                                .draggable(
-                                    state = homeDrag,
-                                    orientation = Orientation.Vertical,
-                                    enabled = !editMode,
-                                    onDragStopped = { velocity -> settleDrawer(velocity) },
-                                )
-                                .graphicsLayer {
-                                    // Home recedes as the drawer comes up.
-                                    val p = drawer
-                                    alpha = 1f - p
-                                    scaleX = 1f - 0.06f * p
-                                    scaleY = 1f - 0.06f * p
-                                },
-                        )
-
-                        // The drawer stays composed so opening it never builds the grid from
-                        // scratch; while closed it simply isn't placed (not drawn, not touchable).
+                Box(Modifier.fillMaxSize().foldSnapshot(folded, enabled = unfoldStyle == "DUO")) {
+                    val area = shownArea
+                    if (!area.isEmpty) {
                         Box(
                             Modifier
-                                .fillMaxSize()
-                                .layout { measurable, constraints ->
-                                    val placeable = measurable.measure(constraints)
-                                    layout(placeable.width, placeable.height) {
-                                        if (drawer > 0f) placeable.place(0, 0)
-                                    }
-                                },
+                                .offset { IntOffset(area.left, area.top) }
+                                .size(with(density) { area.width().toDp() }, with(density) { area.height().toDp() })
+                                .graphicsLayer {
+                                    translationX = slide.value.x
+                                    translationY = slide.value.y
+                                }
+                                .onSizeChanged { areaHeightPx = it.height.toFloat().coerceAtLeast(1f) },
                         ) {
+                            HomeScreen(
+                                layouts = layouts,
+                                appsByKey = appsByKey,
+                                generation = generation,
+                                isDefaultHome = defaultHome,
+                                onRequestDefaultHome = onRequestDefaultHome,
+                                folded = folded,
+                                editMode = editMode,
+                                editProfile = editProfile,
+                                onEditProfile = { editProfile = it },
+                                onShownProfile = { shownProfile.value = it },
+                                onExitEdit = { editMode = false },
+                                onAddWidget = {
+                                    pickerStack = null
+                                    pickerOpen = true
+                                },
+                                onSearch = { openDrawer(focusSearch = true) },
+                                onOpenMenu = { menuOpen = true },
+                                callbacks = gridCallbacks,
+                                modifier = Modifier
+                                    .draggable(
+                                        state = homeDrag,
+                                        orientation = Orientation.Vertical,
+                                        enabled = !editMode,
+                                        onDragStopped = { velocity -> settleDrawer(velocity) },
+                                    )
+                                    .graphicsLayer {
+                                        // Home recedes as the drawer comes up.
+                                        val p = drawer
+                                        alpha = 1f - p
+                                        scaleX = 1f - 0.06f * p
+                                        scaleY = 1f - 0.06f * p
+                                    },
+                            )
+
+                            // The drawer stays composed so opening it never builds the grid from
+                            // scratch; while closed it simply isn't placed (not drawn, not touchable).
                             Box(
                                 Modifier
                                     .fillMaxSize()
-                                    .graphicsLayer { alpha = drawer }
-                                    .background(Color.Black.copy(alpha = 0.3f)),
-                            )
-                            AppDrawer(
-                                apps = apps,
-                                generation = generation,
-                                query = query,
-                                onQueryChange = { query = it },
-                                gridState = gridState,
-                                focusSearchToken = focusSearchToken,
-                                sheetScroll = sheetScroll,
-                                onHandleDrag = { dragDrawerBy(it) },
-                                onHandleDragStopped = { settleDrawer(it) },
-                                onClose = { closeDrawer() },
-                                modifier = Modifier
-                                    .padding(top = 8.dp)
-                                    .graphicsLayer { translationY = (1f - drawer) * size.height }
-                                    .imePadding(),
+                                    .layout { measurable, constraints ->
+                                        val placeable = measurable.measure(constraints)
+                                        layout(placeable.width, placeable.height) {
+                                            if (drawer > 0f) placeable.place(0, 0)
+                                        }
+                                    },
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = drawer }
+                                        .background(Color.Black.copy(alpha = 0.3f)),
+                                )
+                                AppDrawer(
+                                    apps = apps,
+                                    generation = generation,
+                                    query = query,
+                                    onQueryChange = { query = it },
+                                    gridState = gridState,
+                                    focusSearchToken = focusSearchToken,
+                                    sheetScroll = sheetScroll,
+                                    onHandleDrag = { dragDrawerBy(it) },
+                                    onHandleDragStopped = { settleDrawer(it) },
+                                    onClose = { closeDrawer() },
+                                    modifier = Modifier
+                                        .padding(top = 8.dp)
+                                        .graphicsLayer { translationY = (1f - drawer) * size.height }
+                                        .imePadding(),
+                                )
+                            }
+
+                            HomeMenu(
+                                visible = menuOpen,
+                                onDismiss = { menuOpen = false },
+                                onAddWidget = {
+                                    menuOpen = false
+                                    pickerStack = null
+                                    pickerOpen = true
+                                },
+                                onEditHome = {
+                                    menuOpen = false
+                                    editMode = true
+                                },
+                                onSettings = {
+                                    menuOpen = false
+                                    settingsStart = null
+                                    settingsOpen = true
+                                },
+                                onWallpaper = {
+                                    menuOpen = false
+                                    settingsStart = SettingsPage.WALLPAPER
+                                    settingsOpen = true
+                                },
+                                onHomeStyle = {
+                                    menuOpen = false
+                                    settingsStart = SettingsPage.HOME
+                                    settingsOpen = true
+                                },
+                                onListSettings = {
+                                    menuOpen = false
+                                    settingsStart = SettingsPage.LIST
+                                    settingsOpen = true
+                                },
                             )
                         }
-
-                        HomeMenu(
-                            visible = menuOpen,
-                            onDismiss = { menuOpen = false },
-                            onAddWidget = {
-                                menuOpen = false
-                                pickerStack = null
-                                pickerOpen = true
-                            },
-                            onEditHome = {
-                                menuOpen = false
-                                editMode = true
-                            },
-                            onSettings = {
-                                menuOpen = false
-                                settingsStart = null
-                                settingsOpen = true
-                            },
-                            onWallpaper = {
-                                menuOpen = false
-                                settingsStart = SettingsPage.WALLPAPER
-                                settingsOpen = true
-                            },
-                            onHomeStyle = {
-                                menuOpen = false
-                                settingsStart = SettingsPage.HOME
-                                settingsOpen = true
-                            },
-                            onListSettings = {
-                                menuOpen = false
-                                settingsStart = SettingsPage.LIST
-                                settingsOpen = true
-                            },
-                        )
                     }
                 }
+                FoldRevealOverlay(folded)
             }
 
             if (overlay) {

@@ -142,6 +142,9 @@ fun rememberUnfoldTransition(folded: Boolean, positions: ItemPositions, settings
                 // Blurred from the very first frame on the new screen.
                 FoldBlur.place(folded, view.display?.rotation ?: Surface.ROTATION_0)
                 FoldBlur.set(1f)
+                // Keep the old screen in place if we have a picture of it.
+                FoldReveal.unfolding = !folded
+                FoldReveal.active = FoldSnapshot.usableFor(folded) != null
             }
             UnfoldTransition(unfolding = !folded, from = HashMap(positions.rects), fromW = positions.windowW, fromH = positions.windowH, durationMs = ms, style = style)
         }
@@ -194,6 +197,7 @@ private suspend fun runFoldBlur(t: UnfoldTransition) {
         }
     } finally {
         FoldBlur.set(0f)
+        FoldReveal.active = false
     }
 }
 

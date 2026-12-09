@@ -11,7 +11,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Surface
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.layer.drawLayer
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -214,4 +222,121 @@ fun Modifier.foldBlur(): Modifier = composed {
             shader.setFloatUniform("axisY", if (FoldBlur.axisY) 1f else 0f)
             renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
         }
+}
+
+/**
+ * A recent picture of the home screen as it was on the other screen, so the fold blur can keep
+ * it "in place" while the phone opens or closes: on unfolding it stays on the half that held the
+ * cover screen, and the new layout comes into focus around it.
+ */
+object FoldSnapshot {
+    @Volatile var image: androidx.compose.ui.graphics.ImageBitmap? = null
+    @Volatile var folded = false
+    @Volatile var at = 0L
+
+    /** A picture from the other posture, recent enough to use. */
+    fun usableFor(nowFolded: Boolean): androidx.compose.ui.graphics.ImageBitmap? =
+        image?.takeIf { folded != nowFolded && SystemClock.uptimeMillis() - at < 120_000 }
+}
+
+/** Whether a reveal is playing, and which way. */
+object FoldReveal {
+    var active by androidx.compose.runtime.mutableStateOf(false)
+    @Volatile var unfolding = true
+}
+
+private fun smooth(a: Float, b: Float, x: Float): Float {
+    val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * Keeps [FoldSnapshot] fresh while the home screen is in front (every few seconds, never during
+ * a transition), and fades and slides the new layout in while a reveal plays.
+ */
+fun Modifier.foldSnapshot(folded: Boolean, enabled: Boolean): Modifier = composed {
+    if (!enabled) return@composed this
+    val layer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val state by lifecycle.currentStateFlow.collectAsState()
+    val resumed = state.isAtLeast(Lifecycle.State.RESUMED)
+    LaunchedEffect(folded, resumed) {
+        if (!resumed) return@LaunchedEffect
+        delay(1500)
+        while (true) {
+            if (!FoldReveal.active && FoldBlur.strength.floatValue < 0.001f) {
+                runCatching { layer.toImageBitmap() }.getOrNull()?.let {
+                    FoldSnapshot.image = it
+                    FoldSnapshot.folded = folded
+                    FoldSnapshot.at = SystemClock.uptimeMillis()
+                }
+            }
+            delay(4000)
+        }
+    }
+    this
+        .drawWithContent {
+            layer.record { this@drawWithContent.drawContent() }
+            drawLayer(layer)
+        }
+        .graphicsLayer {
+            if (!FoldReveal.active) return@graphicsLayer
+            val p = 1f - FoldBlur.strength.floatValue
+            val a = smooth(0.18f, 0.72f, p)
+            alpha = a
+            // The new layout arrives from the side the old screen was on.
+            val push = (1f - a) * 0.06f * (if (FoldReveal.unfolding) -FoldBlur.side else FoldBlur.side)
+            if (FoldBlur.axisY) translationY = push * size.height else translationX = push * size.width
+        }
+}
+
+/**
+ * Draws the snapshot from the other screen where it physically was: on unfolding, filling the
+ * half of the big screen that doesn't swing; on folding, the cover screen shows that same half
+ * of the big screen. It fades as the new layout comes in.
+ */
+@Composable
+fun FoldRevealOverlay(folded: Boolean, modifier: Modifier = Modifier) {
+    if (!FoldReveal.active) return
+    val image = FoldSnapshot.usableFor(folded) ?: return
+    androidx.compose.foundation.Canvas(modifier.fillMaxSize()) {
+        val p = 1f - FoldBlur.strength.floatValue
+        val a = 1f - smooth(0.12f, 0.62f, p)
+        if (a <= 0f) return@Canvas
+        val iw = image.width.toFloat()
+        val ih = image.height.toFloat()
+        // Source: all of the cover picture, or the still half of the big-screen picture.
+        val (srcX, srcY, srcW, srcH) = if (FoldReveal.unfolding) {
+            listOf(0f, 0f, iw, ih)
+        } else if (iw >= ih) {
+            listOf(iw / 2f, 0f, iw / 2f, ih) // held open normally: the right half stays still
+        } else {
+            listOf(0f, 0f, iw, ih / 2f)
+        }
+        // Destination: the still half of this screen (unfolding), or all of it (folding).
+        var rx = 0f
+        var ry = 0f
+        var rw = size.width
+        var rh = size.height
+        if (FoldReveal.unfolding) {
+            if (FoldBlur.axisY) {
+                rh = size.height / 2f
+                if (FoldBlur.side < 0f) ry = size.height / 2f
+            } else {
+                rw = size.width / 2f
+                if (FoldBlur.side < 0f) rx = size.width / 2f
+            }
+        }
+        val scale = minOf(rw / srcW, rh / srcH)
+        val dw = srcW * scale
+        val dh = srcH * scale
+        drawImage(
+            image,
+            srcOffset = androidx.compose.ui.unit.IntOffset(srcX.toInt(), srcY.toInt()),
+            srcSize = androidx.compose.ui.unit.IntSize(srcW.toInt(), srcH.toInt()),
+            dstOffset = androidx.compose.ui.unit.IntOffset((rx + (rw - dw) / 2f).toInt(), (ry + (rh - dh) / 2f).toInt()),
+            dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
+            alpha = a,
+        )
+    }
 }
