@@ -358,7 +358,25 @@ fun ListHome(
     val hidden by s.hiddenApps.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var liveScale by remember(savedScale) { mutableStateOf(savedScale) }
-    val look = rememberListLook(liveScale)
+    val baseLook = rememberListLook(liveScale)
+    // With an app window beside the home (split with Homeslice on one side), the letter strip
+    // goes to the outer edge, away from the window, so it isn't squeezed against it.
+    val railAuto by s.listRailAuto.state.collectAsStateWithLifecycle()
+    val freeArea = LocalFreeArea.current
+    val hostView = LocalView.current
+    val edgeSlop = with(LocalDensity.current) { 48.dp.toPx() }
+    val railStart = remember(baseLook.railStart, railAuto, freeArea, hostView.width) {
+        if (!railAuto || freeArea == null) return@remember baseLook.railStart
+        val origin = IntArray(2).also(hostView::getLocationOnScreen)
+        val gapLeft = freeArea.left - origin[0]
+        val gapRight = origin[0] + hostView.width - freeArea.right
+        when {
+            gapRight > gapLeft + edgeSlop -> true // a window on the right: letters on the left
+            gapLeft > gapRight + edgeSlop -> false // a window on the left: letters on the right
+            else -> baseLook.railStart
+        }
+    }
+    val look = if (railStart == baseLook.railStart) baseLook else baseLook.copy(railStart = railStart)
     val sections = remember(appsByKey, hidden) {
         appsByKey.values.filter { it.key !in hidden }
             .sortedBy { it.label.lowercase() }

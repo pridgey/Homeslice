@@ -164,6 +164,8 @@ class LauncherSettings(context: Context) {
     val listClockDate = bool("list_clock_date", true)
     val listRailSide = string("list_rail_side", "END") // START | END
     val listRailFaint = bool("list_rail_faint", false)
+    /** Move the letter strip to the side away from an app window sharing the screen. */
+    val listRailAuto = bool("list_rail_auto", true)
     val listHaptics = bool("list_haptics", true)
 
     /** Puts every List home option back to how it started. */
@@ -173,7 +175,7 @@ class LauncherSettings(context: Context) {
         listAlign.set("START"); listVPos.set("CENTER"); listIcons.set(true); listIconScale.set(1f)
         listIconSide.set("START"); listWeight.set("MEDIUM"); listFont.set("DEFAULT"); listCase.set("NONE")
         listTextColor.set("AUTO"); listAccent.set("WALLPAPER"); listClock.set(true); listClockSize.set("L")
-        listClockDate.set(true); listRailSide.set("END"); listRailFaint.set(false); listHaptics.set(true); listScrim.set("AUTO")
+        listClockDate.set(true); listRailSide.set("END"); listRailFaint.set(false); listRailAuto.set(true); listHaptics.set(true); listScrim.set("AUTO")
     }
     val listClock = bool("list_clock", true)
     /** Tile sizes by app key (JSON object: key -> S | M | W). */

@@ -131,6 +131,7 @@ fun ListHomeSettings(s: LauncherSettings) {
     Section("Letter strip") {
         Sub("Side")
         PrefChips(s.listRailSide, listOf("END" to "Right", "START" to "Left"))
+        Toggle("Move away from app windows", "With an app open beside the home, the strip goes to the outer edge", s.listRailAuto)
         Toggle("Fade until touched", "Keeps the strip quiet until you reach for it", s.listRailFaint)
         Toggle("Tick as you slide", "A light haptic on each letter", s.listHaptics)
     }

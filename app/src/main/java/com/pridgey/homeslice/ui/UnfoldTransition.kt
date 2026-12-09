@@ -168,22 +168,26 @@ fun rememberUnfoldTransition(folded: Boolean, positions: ItemPositions, settings
  */
 private suspend fun runFoldBlur(t: UnfoldTransition) {
     val start = android.os.SystemClock.uptimeMillis()
-    val timedMs = t.durationMs * 1.4f
+    // The phone often only switches screens near the end of the motion (the hinge is already
+    // nearly flat or shut), so the timed curve is the floor: it always plays in full. A slow
+    // opening, read from the hinge, holds the blur longer, up to a limit.
+    val timedMs = t.durationMs * 1.6f
+    val startAngle = HingeAngle.fresh(1000)
+    EventLog.log(EventLog.Tag.FOLD, "fold blur: hinge ${startAngle?.let { "%.0f°".format(it) } ?: "unknown"}")
     var last = 1f
     try {
         while (true) {
             androidx.compose.runtime.withFrameNanos { }
             val elapsed = (android.os.SystemClock.uptimeMillis() - start).toFloat()
             val angle = HingeAngle.fresh()
-            val timed = 1f - easeOutCubic(((elapsed - 40f) / timedMs).coerceIn(0f, 1f))
-            val s = if (angle != null) {
-                val byHinge = if (t.unfolding) (168f - angle) / 110f else angle / 50f
-                val limit = if (elapsed < 900f) 1f else 1f - easeOutCubic(((elapsed - 900f) / 700f).coerceIn(0f, 1f))
-                // Never sharper than the timer would be at the start, so a quick flip still shows it.
-                minOf(byHinge.coerceIn(0f, 1f).coerceAtLeast(if (elapsed < 120f) timed else 0f), limit)
-            } else {
-                timed
+            val x = ((elapsed - 90f) / timedMs).coerceIn(0f, 1f)
+            val timed = 1f - x * x * (3f - 2f * x) // holds a moment, then eases into focus
+            val byHinge = if (angle == null) 0f else {
+                val h = if (t.unfolding) (165f - angle) / 100f else (angle - 4f) / 45f
+                val limit = if (elapsed < 1200f) 1f else 1f - easeOutCubic(((elapsed - 1200f) / 600f).coerceIn(0f, 1f))
+                minOf(h.coerceIn(0f, 1f), limit)
             }
+            val s = maxOf(timed, byHinge)
             last = minOf(last, s)
             FoldBlur.set(last)
             if (last <= 0.001f) break
