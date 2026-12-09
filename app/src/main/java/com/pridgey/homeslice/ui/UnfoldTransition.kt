@@ -165,35 +165,55 @@ fun rememberUnfoldTransition(folded: Boolean, positions: ItemPositions, settings
 }
 
 /**
- * Clears the fold blur as the phone opens (or closes). With a hinge sensor the blur follows the
- * hinge, easing off as the panel comes flat (or shut), with a time limit so a half-open phone
- * doesn't stay blurred. Without one it eases off on a timer. It only ever clears, never returns.
+ * Runs the fold blur. With a hinge reading it is tied straight to the hinge: full blur at the
+ * angle the screens switched, none when the phone is flat (or shut), following it both ways, so
+ * opening slowly, pausing or easing back all show. If the hinge stops moving part-way, it eases
+ * off after a moment so a half-open phone doesn't stay blurred. Without a hinge sensor, or if the
+ * switch happened with the phone already flat, it plays on a timer.
  */
 private suspend fun runFoldBlur(t: UnfoldTransition) {
     val start = android.os.SystemClock.uptimeMillis()
-    // The phone often only switches screens near the end of the motion (the hinge is already
-    // nearly flat or shut), so the timed curve is the floor: it always plays in full. A slow
-    // opening, read from the hinge, holds the blur longer, up to a limit.
     val timedMs = t.durationMs * 1.6f
-    val startAngle = HingeAngle.fresh(1000)
-    EventLog.log(EventLog.Tag.FOLD, "fold blur: hinge ${startAngle?.let { "%.0f°".format(it) } ?: "unknown"}")
-    var last = 1f
+    val end = if (t.unfolding) 180f else 0f
+    // The hinge sensor only reports changes, so its last reading is still the angle now.
+    val startAngle = HingeAngle.fresh(60_000)
+    // How far the hinge still has to travel; too little left and the timer looks better.
+    val travel = startAngle?.let { kotlin.math.abs(end - it) } ?: 0f
+    val tied = startAngle != null && travel >= 12f
+    EventLog.log(
+        EventLog.Tag.FOLD,
+        "fold blur: hinge ${startAngle?.let { "%.0f°".format(it) } ?: "unknown"}, " + if (tied) "following the hinge" else "on a timer",
+    )
+    var current = 1f
+    var stallFrom = -1f // strength when the hinge stopped moving
+    var stallAt = 0L
     try {
         while (true) {
             androidx.compose.runtime.withFrameNanos { }
-            val elapsed = (android.os.SystemClock.uptimeMillis() - start).toFloat()
-            val angle = HingeAngle.fresh()
-            val x = ((elapsed - 90f) / timedMs).coerceIn(0f, 1f)
-            val timed = 1f - x * x * (3f - 2f * x) // holds a moment, then eases into focus
-            val byHinge = if (angle == null) 0f else {
-                val h = if (t.unfolding) (165f - angle) / 100f else (angle - 4f) / 45f
-                val limit = if (elapsed < 1200f) 1f else 1f - easeOutCubic(((elapsed - 1200f) / 600f).coerceIn(0f, 1f))
-                minOf(h.coerceIn(0f, 1f), limit)
+            val now = android.os.SystemClock.uptimeMillis()
+            val elapsed = (now - start).toFloat()
+            if (tied) {
+                val angle = HingeAngle.angle
+                val sinceMove = now - HingeAngle.updatedAt
+                val byHinge = (kotlin.math.abs(end - angle) / travel).coerceIn(0f, 1f)
+                current = if (sinceMove < 700) {
+                    stallFrom = -1f
+                    // A little easing so sensor steps don't show.
+                    current + (byHinge - current) * 0.5f
+                } else {
+                    // Held still part-way: settle into focus.
+                    if (stallFrom < 0f) { stallFrom = current; stallAt = now }
+                    stallFrom * (1f - easeOutCubic(((now - stallAt) / 500f).coerceIn(0f, 1f)))
+                }
+                if (byHinge <= 0.002f && current <= 0.01f) current = 0f
+                // Never stuck: give up following after a long while.
+                if (elapsed > 8000f) current = minOf(current, 1f - easeOutCubic(((elapsed - 8000f) / 500f).coerceIn(0f, 1f)))
+            } else {
+                val x = ((elapsed - 90f) / timedMs).coerceIn(0f, 1f)
+                current = 1f - x * x * (3f - 2f * x)
             }
-            val s = maxOf(timed, byHinge)
-            last = minOf(last, s)
-            FoldBlur.set(last)
-            if (last <= 0.001f) break
+            FoldBlur.set(current)
+            if (current <= 0.001f) break
         }
     } finally {
         FoldBlur.set(0f)
