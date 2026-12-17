@@ -60,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -116,7 +117,9 @@ object Favorites {
         val j = (i + delta).coerceIn(0, current.lastIndex)
         if (i < 0 || i == j) return
         val next = current.toMutableList().apply { add(j, removeAt(i)) }
-        orderPref(s, profile).set(JSONArray(next).toString())
+        // Keep the places of everything not in this list (other pages' items).
+        val saved = runCatching { JSONArray(orderPref(s, profile).value).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
+        orderPref(s, profile).set(JSONArray(next + saved.filter { it !in next }).toString())
     }
 
     fun sizes(json: String): Map<String, String> = runCatching {
@@ -344,7 +347,7 @@ fun HomeScrimLayer(modifier: Modifier = Modifier) {
 @Composable
 fun ListHome(
     profile: HomeProfile,
-    favorites: List<String>,
+    favOrder: String,
     items: List<HomeItem>,
     appsByKey: Map<String, AppEntry>,
     generation: Int,
@@ -407,6 +410,16 @@ fun ListHome(
         }
     }
     val railWidth = 52.dp
+    // Pages: each a list of its own; the clock stays, the lists swipe.
+    val store = LocalActions.current.app.home
+    val pagesJson by com.pridgey.homeslice.home.HomePages.pref(s, profile).state.collectAsStateWithLifecycle()
+    val pageCount = remember(items, pagesJson) { store.pageCount(profile, items) }
+    val pageMeta = remember(pagesJson) { com.pridgey.homeslice.home.HomePages.decode(pagesJson) }
+    val pageNames = remember(pageMeta, pageCount) { List(pageCount) { com.pridgey.homeslice.home.HomePages.name(pageMeta, it) } }
+    val pageFavorites = remember(items, favOrder, pageCount) {
+        List(pageCount) { p -> Favorites.keys(items.filter { it.page == p }, favOrder) }
+    }
+    val pager = rememberHomePager(profile, pageCount, pageCount)
 
     DisposableEffect(look.scrim, look.scrimDark, look.align) {
         HomeScrim.spec = ScrimSpec(look.scrim, look.scrimDark, look.align)
@@ -426,7 +439,7 @@ fun ListHome(
                 AllAppsList(sections, listState, look, generation)
             } else {
                 FavoritesList(
-                    profile, favorites, items, appsByKey, look, generation, globalStyle, callbacks, onAddWidget,
+                    profile, pageFavorites, pager, pageNames, items, appsByKey, look, generation, globalStyle, callbacks, onAddWidget,
                     Modifier.pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
@@ -506,7 +519,9 @@ private fun ListAppRow(
 @Composable
 private fun FavoritesList(
     profile: HomeProfile,
-    favorites: List<String>,
+    pages: List<List<String>>,
+    pager: androidx.compose.foundation.pager.PagerState,
+    pageNames: List<String>,
     items: List<HomeItem>,
     appsByKey: Map<String, AppEntry>,
     look: ListLook,
@@ -528,8 +543,48 @@ private fun FavoritesList(
         horizontalAlignment = look.columnAlignment,
     ) {
         if (look.clock) ListClock(look)
+        val scope = rememberCoroutineScope()
+        if (pages.size > 1) {
+            var menuPage by remember { mutableStateOf<Int?>(null) }
+            Box(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                PageTitleRail(
+                    state = pager,
+                    names = pageNames.map(look::text),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = look.label.fontFamily, fontWeight = look.label.fontWeight),
+                    color = look.textColor,
+                    accent = look.accent,
+                    align = look.align,
+                    onTap = { p -> scope.launch { runCatching { pager.animateScrollToPage(p) } } },
+                    onLongPress = { p -> menuPage = p },
+                )
+                menuPage?.let { p ->
+                    PageMenu(
+                        profile = profile, page = p, count = pages.size, expanded = true,
+                        onDismiss = { menuPage = null },
+                        onGoTo = { to -> scope.launch { runCatching { pager.animateScrollToPage(to) } } },
+                    )
+                }
+            }
+        }
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pager,
+            beyondViewportPageCount = 1,
+            key = { it },
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(WidgetSwipeGuard),
+        ) { page ->
+        val favorites = pages.getOrElse(page) { emptyList() }
+        // Rows trail the page a little, more the further down they are, so a page change
+        // reads as the list peeling across rather than a slab sliding.
+        fun Modifier.peel(index: Int): Modifier = graphicsLayer {
+            val off = pager.offsetOf(page)
+            val lag = (0.035f * index).coerceAtMost(0.22f)
+            val sign = if (page == pager.settledPage) 1f else -1f
+            translationX = sign * off * size.width * lag
+            alpha = 1f - 0.55f * kotlin.math.abs(off).coerceAtMost(1f)
+        }
         LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
+            Modifier.fillMaxSize(),
             verticalArrangement = when (look.vPos) {
                 "TOP" -> Arrangement.Top
                 "BOTTOM" -> Arrangement.Bottom
@@ -540,19 +595,21 @@ private fun FavoritesList(
             itemsIndexed(favorites, key = { _, k -> k }) { index, key ->
                 val widget = byId[key]
                 if (widget != null) {
-                    ListWidgetRow(profile, widget, index, favorites, globalStyle, callbacks, onAddWidget, look, Modifier.animateItem())
+                    ListWidgetRow(profile, widget, index, favorites, globalStyle, callbacks, onAddWidget, look, Modifier.animateItem().peel(index), page)
                     return@itemsIndexed
                 }
                 val entry = appsByKey[key] ?: return@itemsIndexed
                 var menu by remember { mutableStateOf(false) }
                 var more by remember { mutableStateOf(false) }
-                Box(Modifier.animateItem()) {
+                Box(Modifier.animateItem().peel(index)) {
                     ListAppRow(entry, look, look.label, look.iconSize, generation, onClick = { open(entry, it) }, onLongClick = { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, -1) })
                         if (index < favorites.lastIndex) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, 1) })
                         DropdownMenuItem(text = { Text("Remove from list") }, onClick = { menu = false; home.removeApp(key, profile) })
                         DropdownMenuItem(text = { Text("Add widget") }, onClick = { menu = false; onAddWidget() })
+                        HorizontalDivider()
+                        idForKey(key, items)?.let { id -> MoveToPageItems(profile, id, page, onDone = { menu = false }) }
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text("More options") }, onClick = { menu = false; more = true })
                     }
@@ -562,12 +619,14 @@ private fun FavoritesList(
             if (favorites.isEmpty()) {
                 item {
                     WText(
-                        "Touch the letters to find any app, then long-press it and choose Add to home to list it here. Long-press empty space to add widgets.",
+                        if (page > 0) "Nothing here yet. Long-press an app on another page and choose Move to ${pageNames.getOrElse(page) { "this page" }}, or add apps from the letters while you're on this page."
+                        else "Touch the letters to find any app, then long-press it and choose Add to home to list it here. Long-press empty space to add widgets.",
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.padding(end = 16.dp),
                     )
                 }
             }
+        }
         }
     }
 }
@@ -584,6 +643,7 @@ private fun ListWidgetRow(
     onAddWidget: () -> Unit,
     look: ListLook,
     modifier: Modifier,
+    page: Int = 0,
 ) {
     val s = LocalActions.current.app.settings
     val store = LocalActions.current.app.home
@@ -627,6 +687,9 @@ private fun ListWidgetRow(
             DropdownMenuItem(text = { Text("Customize") }, onClick = { menu = false; callbacks.onCustomize(item.id, null) })
             DropdownMenuItem(text = { Text("Stack another widget here") }, onClick = { menu = false; callbacks.onAddToStack(item.id) })
             DropdownMenuItem(text = { Text("Add widget") }, onClick = { menu = false; onAddWidget() })
+            HorizontalDivider()
+            MoveToPageItems(profile, item.id, page, onDone = { menu = false })
+            HorizontalDivider()
             DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; callbacks.onRemove(item) })
         }
     }

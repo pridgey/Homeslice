@@ -441,6 +441,8 @@ fun LauncherRoot(
     }
     val freeArea = if (plan.mode == "reflowed") plan.area else null
     val homeDrag = rememberDraggableState { delta ->
+        // A swipe on a widget's own list scrolls the list, not the drawer.
+        if (com.pridgey.homeslice.widgets.WidgetTouch.vertical && drawer == 0f) return@rememberDraggableState
         // Upward drags pull the drawer open; once it's moving, follow both ways.
         if (delta < 0 || drawer > 0f) dragDrawerBy(delta)
     }
@@ -513,7 +515,7 @@ fun LauncherRoot(
                                         state = homeDrag,
                                         orientation = Orientation.Vertical,
                                         enabled = !editMode,
-                                        onDragStopped = { velocity -> settleDrawer(velocity) },
+                                        onDragStopped = { velocity -> if (drawer > 0f) settleDrawer(velocity) },
                                     )
                                     .graphicsLayer {
                                         // Home recedes as the drawer comes up.

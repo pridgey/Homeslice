@@ -51,6 +51,8 @@ data class HomeItem(
     val options: Map<String, String> = emptyMap(),
     /** For STACK: the widgets inside it, in page order. */
     val children: List<HomeItem> = emptyList(),
+    /** Which home page it's on (top-level items only). */
+    val page: Int = 0,
 ) {
     fun overlaps(x2: Int, y2: Int, w2: Int, h2: Int) = x < x2 + w2 && x2 < x + w && y < y2 + h2 && y2 < y + h
 
@@ -176,7 +178,9 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
         val grid = grid(profile)
         if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > grid.columns || y + h > grid.rows) return false
         if (settings.allowOverlap.value) return true
-        return _layouts.value[profile].orEmpty().none { it.id != id && it.overlaps(x, y, w, h) }
+        val items = _layouts.value[profile].orEmpty()
+        val page = items.firstOrNull { it.id == id }?.page ?: currentPage(profile)
+        return items.none { it.id != id && it.page == page && it.overlaps(x, y, w, h) }
     }
 
     /** Moves an item; dropping exactly onto a same-size item swaps the two. */
@@ -189,7 +193,7 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
             EventLog.log(Tag.LAYOUT, "home[$profile]: moved $id to $x,$y")
             return true
         }
-        val other = items.filter { it.id != id && it.overlaps(x, y, item.w, item.h) }.singleOrNull()
+        val other = items.filter { it.id != id && it.page == item.page && it.overlaps(x, y, item.w, item.h) }.singleOrNull()
         if (other != null && other.x == x && other.y == y && other.w == item.w && other.h == item.h) {
             replace(profile) { list ->
                 list.map {
@@ -258,9 +262,10 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
         for (item in items) {
             var c = item.copy(w = item.w.coerceAtMost(grid.columns), h = item.h.coerceAtMost(grid.rows))
             val inBounds = c.x + c.w <= grid.columns && c.y + c.h <= grid.rows
-            val free = inBounds && (overlap || kept.none { it.overlaps(c.x, c.y, c.w, c.h) })
+            val samePage = kept.filter { it.page == c.page }
+            val free = inBounds && (overlap || samePage.none { it.overlaps(c.x, c.y, c.w, c.h) })
             if (!free) {
-                val spot = firstFree(kept, grid, c.w, c.h)
+                val spot = firstFree(samePage, grid, c.w, c.h)
                 if (spot == null) {
                     changed = true
                     EventLog.log(Tag.LAYOUT, "home[$profile]: no room for ${item.id} after grid change; dropped from this home")
@@ -272,6 +277,105 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
             kept += c
         }
         if (changed) replace(profile) { kept }
+    }
+
+    // ---- Pages ----
+
+    private val _current = MutableStateFlow(HomeProfile.entries.associateWith { 0 })
+    /** The page each home is showing, set by the screen. New items go here first. */
+    val current: StateFlow<Map<HomeProfile, Int>> = _current
+
+    fun currentPage(profile: HomeProfile): Int = _current.value[profile] ?: 0
+
+    fun setCurrentPage(profile: HomeProfile, page: Int) {
+        if (currentPage(profile) != page) _current.value = _current.value + (profile to page)
+    }
+
+    /** Pages a home has: at least one, every page with something on it, and any named ones. */
+    fun pageCount(profile: HomeProfile, items: List<HomeItem> = _layouts.value[profile].orEmpty()): Int =
+        maxOf(1, (items.maxOfOrNull { it.page } ?: 0) + 1, HomePages.read(settings, profile).size)
+
+    private fun ensurePages(profile: HomeProfile, count: Int) {
+        val pages = HomePages.read(settings, profile)
+        if (pages.size < count) HomePages.write(settings, profile, pages + List(count - pages.size) { HomePage() })
+    }
+
+    fun itemsOn(profile: HomeProfile, page: Int): List<HomeItem> = _layouts.value[profile].orEmpty().filter { it.page == page }
+
+    /**
+     * Moves an item to another page, keeping its spot if it's free there, otherwise the first
+     * free spot. Returns false when that page is full.
+     */
+    fun moveToPage(profile: HomeProfile, id: Long, page: Int): Boolean {
+        val items = _layouts.value[profile].orEmpty()
+        val item = items.firstOrNull { it.id == id } ?: return false
+        if (item.page == page) return true
+        val others = items.filter { it.page == page && it.id != id }
+        val keep = settings.allowOverlap.value || others.none { it.overlaps(item.x, item.y, item.w, item.h) }
+        val spot = if (keep) item.x to item.y else firstFree(others, grid(profile), item.w, item.h) ?: return false
+        ensurePages(profile, page + 1)
+        replace(profile) { list -> list.map { if (it.id == id) it.copy(page = page, x = spot.first, y = spot.second) else it } }
+        EventLog.log(Tag.LAYOUT, "home[$profile]: moved $id to page ${page + 1}")
+        return true
+    }
+
+    fun addPage(profile: HomeProfile): Int {
+        val count = pageCount(profile)
+        ensurePages(profile, count + 1)
+        EventLog.log(Tag.LAYOUT, "home[$profile]: added page ${count + 1}")
+        return count
+    }
+
+    /**
+     * Removes a page. What was on it moves to the page before it (or after, for the first page)
+     * where it fits; anything that doesn't fit goes to the end of that page's list order.
+     */
+    fun removePage(profile: HomeProfile, page: Int) {
+        val count = pageCount(profile)
+        if (count <= 1) return
+        val into = if (page == 0) 0 else page - 1
+        val grid = grid(profile)
+        val items = _layouts.value[profile].orEmpty()
+        val moved = ArrayList<HomeItem>()
+        val target = items.filter { it.page == (if (page == 0) 1 else into) }.toMutableList()
+        for (item in items) {
+            when {
+                item.page < page -> moved += item
+                item.page > page -> moved += item.copy(page = item.page - 1)
+                else -> {
+                    val spot = if (settings.allowOverlap.value) item.x to item.y else firstFree(target, grid, item.w, item.h)
+                    val placed = if (spot != null) item.copy(page = into, x = spot.first, y = spot.second) else item.copy(page = into)
+                    target += placed
+                    moved += placed
+                }
+            }
+        }
+        // Items from page 1 joined page 2, which is now page 1.
+        replace(profile) { moved.map { if (page == 0 && it.page < 0) it.copy(page = 0) else it } }
+        val pages = HomePages.read(settings, profile).toMutableList()
+        if (page < pages.size) pages.removeAt(page)
+        HomePages.write(settings, profile, pages)
+        setCurrentPage(profile, (currentPage(profile)).coerceAtMost(pageCount(profile) - 1))
+        EventLog.log(Tag.LAYOUT, "home[$profile]: removed page ${page + 1}")
+    }
+
+    /** Swaps a page with its neighbour (delta -1 or +1). */
+    fun movePage(profile: HomeProfile, page: Int, delta: Int) {
+        val other = page + delta
+        if (other < 0 || other >= pageCount(profile)) return
+        replace(profile) { list ->
+            list.map {
+                when (it.page) {
+                    page -> it.copy(page = other)
+                    other -> it.copy(page = page)
+                    else -> it
+                }
+            }
+        }
+        val pages = HomePages.read(settings, profile).toMutableList()
+        while (pages.size <= maxOf(page, other)) pages += HomePage()
+        val t = pages[page]; pages[page] = pages[other]; pages[other] = t
+        HomePages.write(settings, profile, pages)
     }
 
     // ---- Internals ----
@@ -289,12 +393,22 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
             val items = next[profile].orEmpty()
             val w = proto.w.coerceAtMost(grid.columns)
             val h = proto.h.coerceAtMost(grid.rows)
-            val spot = firstFree(items, grid, w, h)
-            if (spot == null) {
-                EventLog.log(Tag.LAYOUT, "home[$profile]: no room for $what")
-                continue
+            // The page on screen first, then the ones after it, then a fresh page at the end.
+            val start = currentPage(profile).coerceIn(0, pageCount(profile, items) - 1)
+            val order = (start until pageCount(profile, items)) + (0 until start)
+            var placed = false
+            for (page in order) {
+                val spot = firstFree(items.filter { it.page == page }, grid, w, h) ?: continue
+                next[profile] = items + proto.copy(x = spot.first, y = spot.second, w = w, h = h, page = page)
+                placed = true
+                break
             }
-            next[profile] = items + proto.copy(x = spot.first, y = spot.second, w = w, h = h)
+            if (!placed) {
+                val page = pageCount(profile, items)
+                ensurePages(profile, page + 1)
+                next[profile] = items + proto.copy(x = 0, y = 0, w = w, h = h, page = page)
+                EventLog.log(Tag.LAYOUT, "home[$profile]: no room for $what; started page ${page + 1}")
+            }
         }
         commit(next)
         EventLog.log(Tag.LAYOUT, "home: added $what as ${proto.id} to ${profiles.joinToString { it.label }}")
@@ -339,6 +453,7 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
         item.appKey?.let { put("app", it) }
         if (item.widgetId >= 0) put("widget", item.widgetId)
         item.builtin?.let { put("builtin", it.name) }
+        if (item.page != 0) put("page", item.page)
         item.style?.let { put("style", it.toJson()) }
         if (item.options.isNotEmpty()) put("options", JSONObject(item.options as Map<*, *>))
         if (item.children.isNotEmpty()) put("children", JSONArray().apply { item.children.forEach { put(itemToJson(it)) } })
@@ -359,6 +474,7 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
             style = WidgetStyle.fromJson(o.optJSONObject("style")),
             options = options,
             children = children,
+            page = o.optInt("page", 0).coerceAtLeast(0),
         )
     }.getOrNull()
 

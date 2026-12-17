@@ -153,6 +153,8 @@ class FrameInfo(
     val side: Float = -1f,
     /** The hinge runs across the screen (landscape) rather than down it. */
     val axisY: Boolean = false,
+    /** Sideways drift for home pages, in picture widths. */
+    val pan: Float = 0f,
 )
 
 /** One wallpaper on screen. */
@@ -212,6 +214,7 @@ abstract class Layer {
             GLES20.glUniform1f(p.u("uHinge"), f.hinge)
             GLES20.glUniform1f(p.u("uSide"), f.side)
             GLES20.glUniform1f(p.u("uAxisY"), if (f.axisY) 1f else 0f)
+            GLES20.glUniform1f(p.u("uPan"), f.pan)
             GLES20.glUniform1f(p.u("uAspect"), f.width.toFloat() / f.height.coerceAtLeast(1))
         }
     }
@@ -409,6 +412,7 @@ object Shaders {
         uniform float uSide;
         uniform float uAspect;
         uniform float uAxisY;
+        uniform float uPan;
         float foldD(vec2 uv) {
             float span = uSide > 0.0 ? 1.0 - uHinge : uHinge;
             float t = mix(uv.x, uv.y, uAxisY);
@@ -419,7 +423,7 @@ object Shaders {
             vec2 h = mix(vec2(uHinge, 0.5), vec2(0.5, uHinge), uAxisY);
             vec2 k = mix(vec2(1.0 - uFold * 0.16 * d, 1.0 - uFold * 0.07 * d), vec2(1.0 - uFold * 0.07 * d, 1.0 - uFold * 0.16 * d), uAxisY);
             uv = h + (uv - h) * k;
-            vec2 z = (uv - 0.5) / uZoom + 0.5;
+            vec2 z = (uv - 0.5) / uZoom + 0.5 + vec2(uPan, 0.0);
             return (uTex * vec4(z, 0.0, 1.0)).xy;
         }
         float foldShade(vec2 uv) {

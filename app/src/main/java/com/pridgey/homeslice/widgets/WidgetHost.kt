@@ -25,6 +25,21 @@ class WidgetHost(context: Context) : AppWidgetHost(context, HOST_ID) {
 }
 
 /**
+ * Whether the finger now down is on a part of a widget that scrolls (a list, a grid, a stack of
+ * cards), and which ways. The home screen leaves those swipes to the widget instead of opening
+ * the app drawer or turning the page.
+ */
+object WidgetTouch {
+    @Volatile var vertical = false
+    @Volatile var horizontal = false
+
+    fun clear() {
+        vertical = false
+        horizontal = false
+    }
+}
+
+/**
  * A widget view that notices a long press anywhere on it, even over the widget's own buttons
  * and lists, and hands it to the launcher (to show the move/resize/remove options) instead.
  */
@@ -57,10 +72,15 @@ class HomesliceWidgetView(context: Context) : AppWidgetHostView(context) {
                 longPressed = false
                 downX = ev.x
                 downY = ev.y
+                markScrollables(ev.x, ev.y)
                 handler.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> if (hypot(ev.x - downX, ev.y - downY) > touchSlop) handler.removeCallbacks(longPress)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> handler.removeCallbacks(longPress)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(longPress)
+                // Cleared a moment later, after the home screen has seen the end of the gesture.
+                handler.post { WidgetTouch.clear() }
+            }
         }
         // Once the long press fires, take the rest of the gesture so the widget gets a cancel.
         return longPressed
@@ -74,6 +94,33 @@ class HomesliceWidgetView(context: Context) : AppWidgetHostView(context) {
             return true
         }
         return super.onTouchEvent(event)
+    }
+
+    /**
+     * Looks under the finger for anything that can scroll: lists and grids (which say whether
+     * they can move), and card stacks and flippers (which swipe whatever their content).
+     */
+    private fun markScrollables(x: Float, y: Float) {
+        var v = false
+        var h = false
+        fun visit(view: android.view.View, px: Float, py: Float) {
+            if (view.visibility != VISIBLE || px < 0 || py < 0 || px > view.width || py > view.height) return
+            if (view.canScrollVertically(1) || view.canScrollVertically(-1)) v = true
+            if (view.canScrollHorizontally(1) || view.canScrollHorizontally(-1)) h = true
+            if (view is android.widget.StackView || view is android.widget.AdapterViewFlipper) {
+                v = true
+                h = true
+            }
+            if (view is android.view.ViewGroup) {
+                for (i in view.childCount - 1 downTo 0) {
+                    val c = view.getChildAt(i)
+                    visit(c, px + view.scrollX - c.left, py + view.scrollY - c.top)
+                }
+            }
+        }
+        visit(this, x, y)
+        WidgetTouch.vertical = v
+        WidgetTouch.horizontal = h
     }
 
     override fun onDetachedFromWindow() {

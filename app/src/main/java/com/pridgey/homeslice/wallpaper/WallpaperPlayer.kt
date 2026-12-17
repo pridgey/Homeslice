@@ -59,6 +59,8 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
     private var foldHinge = 0.5f
     private var foldSide = -1f
     private var foldAxisY = false
+    /** Home page position, -1..1; NaN when there's only one page. */
+    private var pan = Float.NaN
     private var zoomFrom = 1f
     private var zoomStart = 0L
     private var zoomMs = 0L
@@ -175,6 +177,15 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
                 gl.post {
                     if (abs(progress - drawer) > 0.005f) {
                         drawer = progress
+                        requestFrame()
+                    }
+                }
+            }
+            WallpaperPlaylist.CMD_PAN -> {
+                val p = extras?.getFloat("pan", Float.NaN) ?: Float.NaN
+                gl.post {
+                    if (!(p.isNaN() && pan.isNaN()) && p != pan) {
+                        pan = p
                         requestFrame()
                     }
                 }
@@ -345,10 +356,12 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
         } else {
             1f
         }
-        val zoom = zoomAnim.coerceAtLeast(1f) * (1f + drawer * 0.06f)
+        // With several pages the picture is drawn a little larger so it can drift between them.
+        val drift = if (pan.isNaN()) 0f else pan.coerceIn(-1f, 1f)
+        val zoom = zoomAnim.coerceAtLeast(1f) * (1f + drawer * 0.06f) * (if (pan.isNaN()) 1f else 1.06f)
         val frame = FrameInfo(
             core.width, core.height, ((now - t0) / 1000f) % 3600f, zoom, settings.wallpaperDim.value.coerceIn(0f, 0.8f),
-            fold = foldBlur, hinge = foldHinge, side = foldSide, axisY = foldAxisY,
+            fold = foldBlur, hinge = foldHinge, side = foldSide, axisY = foldAxisY, pan = drift * 0.024f,
         )
 
         android.opengl.GLES20.glClearColor(0f, 0f, 0f, 1f)

@@ -135,6 +135,11 @@ class LauncherSettings(context: Context) {
     val homeStyleWide = string("home_style_wide", "GRID")
     val homeStyleNarrow = string("home_style_narrow", "GRID")
     /** Order of favourite apps in the list and tile styles (JSON array of app keys). */
+    /** Each home's pages: names and schedules (JSON), and where Home goes (SMART | FIRST | STAY). */
+    val pagesWide = string("pages_wide", "[]")
+    val pagesNarrow = string("pages_narrow", "[]")
+    val pageHome = string("page_home", "SMART")
+    val pageParallax = bool("page_parallax", true)
     val favOrderWide = string("fav_order_wide", "[]")
     val favOrderNarrow = string("fav_order_narrow", "[]")
     val listIcons = bool("list_icons", true)

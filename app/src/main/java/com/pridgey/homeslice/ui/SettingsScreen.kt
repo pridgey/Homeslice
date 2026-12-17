@@ -327,6 +327,19 @@ private fun HomePage(s: LauncherSettings, onEditHome: () -> Unit, openList: () -
         ChoiceRow(s.homeStyleNarrow, styles)
         Hint("List and Tiles show the apps you've added to that home. Edit mode always shows the grid.")
     }
+    Group("Pages") {
+        Hint("Swipe sideways between pages on the Grid and List homes; they share the same pages. Add one from an item's long-press menu (Move to a new page), or by dragging something past the screen's edge in edit mode. In List home, long-press a page's name to rename it, give it hours, reorder or remove it.")
+        Label("Home button opens")
+        ChoiceRow(
+            s.pageHome,
+            listOf(
+                "SMART" to ("The page for now" to "A page whose hours cover now, otherwise the first page"),
+                "FIRST" to ("The first page" to null),
+                "STAY" to ("Where you were" to null),
+            ),
+        )
+        SwitchRow("Wallpaper drifts between pages", "The picture shifts slightly as you change pages", s.pageParallax)
+    }
     val wideStyle by s.homeStyleWide.state.collectAsStateWithLifecycle()
     val narrowStyle by s.homeStyleNarrow.state.collectAsStateWithLifecycle()
     if (wideStyle == "LIST" || narrowStyle == "LIST") {

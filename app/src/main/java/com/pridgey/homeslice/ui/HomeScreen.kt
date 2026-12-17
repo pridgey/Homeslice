@@ -9,6 +9,9 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.runtime.remember
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import com.pridgey.homeslice.home.SUB
@@ -183,24 +186,24 @@ fun HomeScreen(
                     when {
                         // Edit mode always shows the grid, where widgets and placement are managed.
                         !editMode && homeStyle == "LIST" ->
-                            ListHome(profile, Favorites.keys(items, favOrder), items, appsByKey, generation, globalStyle, callbacks, onAddWidget, m)
+                            ListHome(profile, favOrder, items, appsByKey, generation, globalStyle, callbacks, onAddWidget, m)
                         !editMode && homeStyle == "TILES" ->
                             TileHome(profile, Favorites.keys(items, favOrder), appsByKey, generation, m)
-                        else -> HomeGrid(
-                        profile = profile,
-                        grid = grid,
-                        items = layouts[profile].orEmpty(),
-                        appsByKey = appsByKey,
-                        editMode = editMode,
-                        locked = locked,
-                        subgrid = subgrid,
-                        allowOverlap = overlap,
-                        iconSize = (AppRepository.ICON_SIZE_DP * iconScale).dp,
-                        showLabels = labels,
-                        generation = generation,
-                        globalStyle = globalStyle,
-                        callbacks = callbacks,
-                        modifier = m,
+                        else -> GridPages(
+                            profile = profile,
+                            grid = grid,
+                            items = layouts[profile].orEmpty(),
+                            appsByKey = appsByKey,
+                            editMode = editMode,
+                            locked = locked,
+                            subgrid = subgrid,
+                            allowOverlap = overlap,
+                            iconSize = (AppRepository.ICON_SIZE_DP * iconScale).dp,
+                            showLabels = labels,
+                            generation = generation,
+                            globalStyle = globalStyle,
+                            callbacks = callbacks,
+                            modifier = m,
                     )
                     }
                 }
@@ -340,6 +343,88 @@ private fun DefaultHomeBanner(onRequestDefaultHome: () -> Unit) {
             )
             Box(Modifier.width(8.dp))
             FilledTonalButton(onClick = onRequestDefaultHome) { Text("Set as home") }
+        }
+    }
+}
+
+
+/**
+ * The grid home as pages you swipe between. In edit mode there's always an empty page at the
+ * end to drag things onto, the dots stay up, and a page can be removed from the bar under them.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun GridPages(
+    profile: HomeProfile,
+    grid: GridSize,
+    items: List<HomeItem>,
+    appsByKey: Map<String, AppEntry>,
+    editMode: Boolean,
+    locked: Boolean,
+    subgrid: Boolean,
+    allowOverlap: Boolean,
+    iconSize: androidx.compose.ui.unit.Dp,
+    showLabels: Boolean,
+    generation: Int,
+    globalStyle: WidgetStyle,
+    callbacks: GridCallbacks,
+    modifier: Modifier,
+) {
+    val actions = LocalActions.current
+    val store = actions.app.home
+    val pagesJson by com.pridgey.homeslice.home.HomePages.pref(actions.app.settings, profile).state.collectAsStateWithLifecycle()
+    val realCount = remember(items, pagesJson) { store.pageCount(profile, items) }
+    val count = realCount + if (editMode) 1 else 0
+    val pager = rememberHomePager(profile, count, realCount)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val byPage = remember(items) { items.groupBy { it.page } }
+    Box(modifier) {
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pager,
+            beyondViewportPageCount = 1,
+            key = { it },
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(WidgetSwipeGuard),
+        ) { page ->
+            HomeGrid(
+                profile = profile,
+                grid = grid,
+                items = byPage[page].orEmpty(),
+                appsByKey = appsByKey,
+                editMode = editMode,
+                locked = locked,
+                subgrid = subgrid,
+                allowOverlap = allowOverlap,
+                iconSize = iconSize,
+                showLabels = showLabels,
+                generation = generation,
+                globalStyle = globalStyle,
+                callbacks = callbacks,
+                modifier = Modifier.fillMaxSize(),
+                page = page,
+                pageCount = count,
+                onEdgeFlip = { item, dir ->
+                    val to = (page + dir).coerceAtLeast(0)
+                    if (store.moveToPage(profile, item.id, to)) {
+                        scope.launch { runCatching { pager.animateScrollToPage(to) } }
+                    }
+                },
+            )
+        }
+        val textColor = MaterialTheme.colorScheme.onSurface
+        Column(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            PageDots(pager, count, pinned = editMode, color = Color.White)
+            if (editMode && realCount > 1 && pager.currentPage < realCount) {
+                androidx.compose.material3.TextButton(onClick = {
+                    val p = pager.currentPage
+                    store.removePage(profile, p)
+                    scope.launch { runCatching { pager.animateScrollToPage((p - 1).coerceAtLeast(0)) } }
+                }) { Text("Remove page ${pager.currentPage + 1}", color = textColor) }
+            }
         }
     }
 }

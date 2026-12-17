@@ -127,6 +127,10 @@ fun HomeGrid(
     globalStyle: WidgetStyle,
     callbacks: GridCallbacks,
     modifier: Modifier = Modifier,
+    page: Int = 0,
+    pageCount: Int = 1,
+    /** Called when something is held past the left (-1) or right (+1) edge while dragged. */
+    onEdgeFlip: ((HomeItem, Int) -> Unit)? = null,
 ) {
     val store = LocalActions.current.app.home
     LaunchedEffect(profile, grid) { store.normalize(profile) }
@@ -168,11 +172,25 @@ fun HomeGrid(
             drag = DragState(item.id, resize, 0f, 0f)
         }
 
+        // Holding a dragged item past a side edge carries it to the next page.
+        var edge by remember { mutableStateOf(0) }
+        val gridWidthPx = constraints.maxWidth.toFloat()
+
         fun dragBy(amount: Offset) {
             drag = drag?.let { it.copy(dx = it.dx + amount.x, dy = it.dy + amount.y) }
             // A light tick each time the drop spot moves to a new cell.
             val d = drag ?: return
             val item = items.firstOrNull { it.id == d.id } ?: return
+            if (!d.resize && onEdgeFlip != null) {
+                val left = item.x * cellWpx + d.dx
+                val right = left + item.w * cellWpx
+                val over = item.w * cellWpx * 0.3f
+                edge = when {
+                    left < -over && page > 0 -> -1
+                    right > gridWidthPx + over -> 1
+                    else -> 0
+                }
+            }
             val t = target(item, d)
             if (lastTarget[0] != null && lastTarget[0] != t) gridHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             lastTarget[0] = t
@@ -184,6 +202,18 @@ fun HomeGrid(
             val ok = if (d.resize) store.resize(profile, item.id, t.w, t.h) else store.move(profile, item.id, t.x, t.y)
             if (!ok) EventLog.log(EventLog.Tag.LAYOUT, "home[$profile]: drop of ${item.id} at $t refused (occupied)")
             drag = null
+        }
+
+        LaunchedEffect(edge) {
+            if (edge == 0) return@LaunchedEffect
+            delay(520)
+            val d = drag ?: return@LaunchedEffect
+            val item = items.firstOrNull { it.id == d.id } ?: return@LaunchedEffect
+            gridHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            val dir = edge
+            drag = null
+            edge = 0
+            onEdgeFlip?.invoke(item, dir)
         }
 
         if (editMode) GridGuides(grid, subgrid)
@@ -266,6 +296,8 @@ fun HomeGrid(
                         WidgetMenu(
                             expanded = menuFor == item.id,
                             item = item,
+                            profile = profile,
+                            page = page,
                             currentChild = item.children.getOrNull(stackPages[item.id] ?: 0),
                             allowOverlap = allowOverlap,
                             onDismiss = { menuFor = null },
@@ -289,7 +321,15 @@ fun HomeGrid(
             }
         }
 
-        if (items.isEmpty() && !editMode) {
+        if (items.isEmpty() && editMode && page > 0) {
+            WText(
+                "An empty page. Drag something past the screen's edge to bring it here, or long-press a widget and choose Move to.",
+                style = MaterialTheme.typography.bodyMedium.merge(OnWallpaperText),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(32.dp),
+            )
+        }
+        if (items.isEmpty() && !editMode && page == 0) {
             WText(
                 "Long-press empty space to add widgets, or long-press any app in the drawer to add it here",
                 style = MaterialTheme.typography.bodyMedium.merge(OnWallpaperText),
@@ -409,6 +449,8 @@ private fun StackContent(item: HomeItem, onPageChange: (Int) -> Unit, onLongPres
 private fun WidgetMenu(
     expanded: Boolean,
     item: HomeItem,
+    profile: HomeProfile,
+    page: Int,
     currentChild: HomeItem?,
     allowOverlap: Boolean,
     onDismiss: () -> Unit,
@@ -437,6 +479,8 @@ private fun WidgetMenu(
             info?.configure != null && (info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE) != 0
         }
         if (reconfigurable != null) entry("Widget settings", Icons.Filled.Refresh) { callbacks.onReconfigure(reconfigurable.widgetId) }
+        HorizontalDivider()
+        MoveToPageItems(profile, item.id, page, onDone = onDismiss)
         if (item.type == ItemType.STACK && currentChild != null) {
             entry("Remove this page", Icons.Filled.Close) { callbacks.onRemoveFromStack(item.id, currentChild.id) }
         }
