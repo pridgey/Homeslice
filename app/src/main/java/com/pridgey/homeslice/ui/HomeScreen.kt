@@ -383,6 +383,7 @@ private fun GridPages(
             state = pager,
             beyondViewportPageCount = 1,
             key = { it },
+            userScrollEnabled = !com.pridgey.homeslice.widgets.WidgetTouch.holdingSideways.value,
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(WidgetSwipeGuard),

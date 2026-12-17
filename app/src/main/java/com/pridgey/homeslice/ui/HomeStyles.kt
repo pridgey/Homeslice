@@ -571,6 +571,7 @@ private fun FavoritesList(
             beyondViewportPageCount = 1,
             key = { it },
             verticalAlignment = Alignment.Top,
+            userScrollEnabled = !com.pridgey.homeslice.widgets.WidgetTouch.holdingSideways.value,
             modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(WidgetSwipeGuard),
         ) { page ->
         val favorites = pages.getOrElse(page) { emptyList() }

@@ -249,6 +249,7 @@ class MainActivity : ComponentActivity() {
         EventLog.log(Tag.LIFE, "resume")
         logWindowMetrics("resume")
         refreshDefaultHome()
+        com.pridgey.homeslice.update.Updater.checkIfDue(this)
     }
     override fun onPause() { super.onPause(); EventLog.log(Tag.LIFE, "pause") }
     override fun onStop() {

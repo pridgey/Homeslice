@@ -78,6 +78,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -440,11 +442,43 @@ fun LauncherRoot(
         )
     }
     val freeArea = if (plan.mode == "reflowed") plan.area else null
-    val homeDrag = rememberDraggableState { delta ->
-        // A swipe on a widget's own list scrolls the list, not the drawer.
-        if (com.pridgey.homeslice.widgets.WidgetTouch.vertical && drawer == 0f) return@rememberDraggableState
-        // Upward drags pull the drawer open; once it's moving, follow both ways.
-        if (delta < 0 || drawer > 0f) dragDrawerBy(delta)
+    /**
+     * Swiping up on the home pulls the drawer open. Written by hand rather than with draggable,
+     * because draggable claims every vertical drag as soon as it starts, which cancels a
+     * widget's own list scrolling. This one stands aside when the finger landed on something
+     * in a widget that scrolls (the widget learns that before the drag starts), for sideways
+     * swipes (pages), and for anything a child has already taken.
+     */
+    val homeSwipe = Modifier.pointerInput(editMode) {
+        if (editMode) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            var dragging = false
+            var dx = 0f
+            var dy = 0f
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                tracker.addPosition(change.uptimeMillis, change.position)
+                val step = change.position.y - change.previousPosition.y
+                if (!dragging) {
+                    if (change.isConsumed) break
+                    if (com.pridgey.homeslice.widgets.WidgetTouch.vertical && drawer == 0f) break
+                    dx += change.position.x - change.previousPosition.x
+                    dy += step
+                    if (kotlin.math.abs(dy) < viewConfiguration.touchSlop && kotlin.math.abs(dx) < viewConfiguration.touchSlop) continue
+                    // Sideways is for pages; down from rest isn't ours.
+                    if (kotlin.math.abs(dx) > kotlin.math.abs(dy) || (dy > 0 && drawer == 0f)) break
+                    dragging = true
+                }
+                change.consume()
+                if (step < 0 || drawer > 0f) dragDrawerBy(step)
+            }
+            if (dragging) settleDrawer(tracker.calculateVelocity().y)
+        }
     }
 
     CompositionLocalProvider(
@@ -511,12 +545,7 @@ fun LauncherRoot(
                                 onOpenMenu = { menuOpen = true },
                                 callbacks = gridCallbacks,
                                 modifier = Modifier
-                                    .draggable(
-                                        state = homeDrag,
-                                        orientation = Orientation.Vertical,
-                                        enabled = !editMode,
-                                        onDragStopped = { velocity -> if (drawer > 0f) settleDrawer(velocity) },
-                                    )
+                                    .then(homeSwipe)
                                     .graphicsLayer {
                                         // Home recedes as the drawer comes up.
                                         val p = drawer
@@ -722,7 +751,12 @@ private fun HomeMenu(
                         MenuRow(Icons.Filled.Star, "Wallpapers", onWallpaper)
                         MenuRow(Icons.AutoMirrored.Filled.List, "Home style", onHomeStyle)
                         if (wideStyle == "LIST" || narrowStyle == "LIST") MenuRow(Icons.Filled.Menu, "Customize list", onListSettings)
-                        MenuRow(Icons.Filled.Settings, "Homeslice settings", onSettings)
+                        val update by com.pridgey.homeslice.update.Updater.state.collectAsStateWithLifecycle()
+                        MenuRow(
+                            Icons.Filled.Settings,
+                            if (update is com.pridgey.homeslice.update.Updater.State.Available) "Homeslice settings · update ready" else "Homeslice settings",
+                            onSettings,
+                        )
                         MenuRow(Icons.Filled.Home, "Default home app") {
                             onDismiss()
                             runCatching {

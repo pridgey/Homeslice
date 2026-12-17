@@ -219,6 +219,7 @@ private fun SettingsHome(s: LauncherSettings, open: (SettingsPage) -> Unit) {
         SettingsPage.GESTURES to if (gestures) "Homeslice gestures on" else "Off",
         SettingsPage.ADVANCED to "Logs, window tracking, about",
     )
+    com.pridgey.homeslice.update.UpdateCard()
     SetupCard()
     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(vertical = 6.dp)) {

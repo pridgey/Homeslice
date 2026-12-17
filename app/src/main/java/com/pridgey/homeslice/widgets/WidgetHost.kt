@@ -32,10 +32,13 @@ class WidgetHost(context: Context) : AppWidgetHost(context, HOST_ID) {
 object WidgetTouch {
     @Volatile var vertical = false
     @Volatile var horizontal = false
+    /** The same as [horizontal], as Compose state, so pagers can stop taking sideways swipes. */
+    val holdingSideways = androidx.compose.runtime.mutableStateOf(false)
 
     fun clear() {
         vertical = false
         horizontal = false
+        holdingSideways.value = false
     }
 }
 
@@ -121,6 +124,7 @@ class HomesliceWidgetView(context: Context) : AppWidgetHostView(context) {
         visit(this, x, y)
         WidgetTouch.vertical = v
         WidgetTouch.horizontal = h
+        WidgetTouch.holdingSideways.value = h
     }
 
     override fun onDetachedFromWindow() {
