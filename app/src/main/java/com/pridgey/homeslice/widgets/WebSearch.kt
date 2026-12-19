@@ -451,12 +451,26 @@ private fun SearchPanel(
         onClose()
     }
 
+    // With an app window covering part of the screen, the panel sits in the part that's free
+    // (where the home has moved to), not under the app.
+    val free = com.pridgey.homeslice.ui.LocalFreeArea.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val inset = remember(free, view.width) {
+        if (free == null || view.width == 0) null else {
+            val origin = IntArray(2).also(view::getLocationOnScreen)
+            val left = (free.left - origin[0]).coerceIn(0, view.width)
+            val right = (origin[0] + view.width - free.right).coerceIn(0, view.width)
+            with(density) { left.toDp() to right.toDp() }
+        }
+    }
     run {
         Box(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.35f))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)
+                .padding(start = inset?.first ?: 0.dp, end = inset?.second ?: 0.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Surface(
