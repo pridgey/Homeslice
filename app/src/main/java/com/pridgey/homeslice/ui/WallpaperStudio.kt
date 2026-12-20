@@ -8,6 +8,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -224,7 +226,7 @@ private fun StudioScreen(target: WallpaperStudio.Target, onClose: () -> Unit) {
             GlassButton("Done", { save() }, primary = true)
         }
 
-        // ---- The editing sheet ----
+        // ---- The editing panel: compact and floating, so the wallpaper stays the star ----
         AnimatedVisibility(
             visible = !sheetHidden,
             enter = slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(200)),
@@ -232,57 +234,74 @@ private fun StudioScreen(target: WallpaperStudio.Target, onClose: () -> Unit) {
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
-                modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp),
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f),
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth(),
             ) {
-                Column(Modifier.navigationBarsPadding().padding(top = 10.dp, bottom = 6.dp)) {
-                    // Handle; tap the wallpaper to hide the sheet and see it whole.
-                    Box(
-                        Modifier.align(Alignment.CenterHorizontally).size(36.dp, 4.dp).clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
-                    )
-                    when {
-                        editingShared && showing?.look != null -> Note("The wallpaper on screen has its own look, so it won't change here. The shared look is for every wallpaper without one.")
-                        editingShared -> Note("For every wallpaper without its own look. Framing is set per wallpaper.")
-                        else -> Unit
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                Column(Modifier.padding(top = 6.dp, bottom = 10.dp)) {
+                    // Tabs on the left, the rarer actions tucked in a menu on the right.
+                    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         StudioTab.entries.filter { !(editingShared && it == StudioTab.FRAME) }.forEach { t ->
-                            FilterChip(selected = tab == t, onClick = { tab = t }, label = { Text(t.label) })
+                            val on = tab == t
+                            Text(
+                                t.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (on) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                    .clickable { tab = t }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        var more by remember { mutableStateOf(false) }
+                        Box {
+                            androidx.compose.material3.IconButton(onClick = { more = true }) {
+                                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, "More")
+                            }
+                            androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("Reset look") }, onClick = {
+                                    more = false
+                                    look = if (editingShared) Look() else Look(frames = look.frames)
+                                })
+                                if (!editingShared) {
+                                    androidx.compose.material3.DropdownMenuItem(text = { Text("Use this look for all") }, onClick = {
+                                        more = false
+                                        WallpaperPlaylist.applyLookToAll(s, look)
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onClose()
+                                    })
+                                    if (ownLook) {
+                                        androidx.compose.material3.DropdownMenuItem(text = { Text("Use the shared look") }, onClick = {
+                                            more = false
+                                            look = shared.copy(frames = look.frames)
+                                            ownLook = false
+                                        })
+                                    }
+                                }
+                            }
                         }
                     }
-                    Box(Modifier.fillMaxWidth().height(250.dp)) {
-                        when (tab) {
+                    when {
+                        editingShared && showing?.look != null -> Note("The wallpaper on screen has its own look, so it won't change here.")
+                        editingShared -> Note("For every wallpaper without its own look.")
+                        else -> Unit
+                    }
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = tab,
+                        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
+                        label = "studio-tab",
+                    ) { t ->
+                        when (t) {
                             StudioTab.LOOKS -> LooksTab(previewTarget ?: item ?: showing, look, ::change)
                             StudioTab.ADJUST -> AdjustTab(look, s, ::change)
                             StudioTab.FRAME -> FrameTab(look, shape, ::change)
-                        }
-                    }
-                    // ---- Footer ----
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = {
-                            look = if (editingShared) Look() else Look(frames = look.frames)
-                        }) { Text("Reset look") }
-                        if (!editingShared) {
-                            TextButton(onClick = {
-                                WallpaperPlaylist.applyLookToAll(s, look)
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onClose()
-                            }) { Text("Use for all") }
-                            Spacer(Modifier.weight(1f))
-                            if (ownLook) {
-                                TextButton(onClick = {
-                                    look = shared.copy(frames = look.frames)
-                                    ownLook = false
-                                }) { Text("Use shared") }
-                            }
                         }
                     }
                 }
@@ -334,22 +353,22 @@ private fun LooksTab(item: WallpaperItem?, look: Look, change: ((Look) -> Look) 
         if (value == null) value = uri?.let { MediaThumbs.load(context, Uri.parse(it), 256) }
     }
     val accent = remember { runCatching { context.getColor(android.R.color.system_accent1_300) }.getOrDefault(0xFFFFB74D.toInt()) }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(Effect.entries) { e ->
                 val selected = look.effect == e
                 val preview = remember(e, look.brightness, look.contrast, look.saturation, look.warmth, accent) {
                     ColorFilter.colorMatrix(ColorMatrix(ColourFx.matrix(look.copy(effect = e, amount = 1f), accent)))
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(
                         Modifier
-                            .size(76.dp, 104.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(if (selected) 3.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(14.dp))
+                            .size(54.dp, 72.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(if (selected) 2.5.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
                             .clickable { change { it.copy(effect = e, amount = if (it.effect == e) it.amount else 1f) } },
                     ) {
                         val t = thumb
@@ -362,76 +381,136 @@ private fun LooksTab(item: WallpaperItem?, look: Look, change: ((Look) -> Look) 
                     }
                     Text(
                         e.label,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
         }
         if (look.effect != Effect.NONE) {
-            LookSlider("Strength", look.amount, 0f..1f, { "${(it * 100).roundToInt()}%" }) { v -> change { it.copy(amount = v) } }
-        } else {
-            Note("Tap a look to try it on your wallpaper. Fine-tune it under Adjust.")
+            CompactSlider("Strength", look.amount, 0f..1f, { "${(it * 100).roundToInt()}%" }) { v -> change { it.copy(amount = v) } }
         }
     }
 }
 
+private data class Adjustment(
+    val label: String,
+    val range: ClosedFloatingPointRange<Float>,
+    val neutral: Float,
+    val get: (Look) -> Float,
+    val set: (Look, Float) -> Look,
+    val text: (Float) -> String,
+)
+
+private fun pct(v: Float) = "${(v * 100).roundToInt()}%"
+private fun signed(v: Float) = (if (v > 0.005f) "+" else "") + (v * 100).roundToInt()
+
+private val adjustments = listOf(
+    Adjustment("Brightness", -0.3f..0.3f, 0f, { it.brightness }, { l, v -> l.copy(brightness = v) }, ::signed),
+    Adjustment("Contrast", 0.6f..1.6f, 1f, { it.contrast }, { l, v -> l.copy(contrast = v) }, { signed(it - 1f) }),
+    Adjustment("Saturation", 0f..2f, 1f, { it.saturation }, { l, v -> l.copy(saturation = v) }, { signed(it - 1f) }),
+    Adjustment("Warmth", -1f..1f, 0f, { it.warmth }, { l, v -> l.copy(warmth = v) }, ::signed),
+    Adjustment("Soften", 0f..1f, 0f, { it.blur }, { l, v -> l.copy(blur = v) }, ::pct),
+    Adjustment("Vignette", 0f..1f, 0f, { it.vignette }, { l, v -> l.copy(vignette = v) }, ::pct),
+    Adjustment("Grain", 0f..1f, 0f, { it.grain }, { l, v -> l.copy(grain = v) }, ::pct),
+    Adjustment("Edge fade", 0f..1f, 0f, { it.scrim }, { l, v -> l.copy(scrim = v) }, ::pct),
+)
+
+/**
+ * One adjustment at a time: a row of chips (changed ones show their value) and a single slider
+ * for the chosen one, so the panel stays small. Dim sits at the end.
+ */
 @Composable
 private fun AdjustTab(look: Look, s: LauncherSettings, change: ((Look) -> Look) -> Unit) {
     val sharedDim by s.wallpaperDim.state.collectAsStateWithLifecycle()
-    fun pct(v: Float) = "${(v * 100).roundToInt()}%"
-    fun signed(v: Float) = (if (v > 0.005f) "+" else "") + (v * 100).roundToInt()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        LookSlider("Brightness", look.brightness, -0.3f..0.3f, ::signed) { v -> change { it.copy(brightness = v) } }
-        LookSlider("Contrast", look.contrast, 0.6f..1.6f, { signed(it - 1f) }) { v -> change { it.copy(contrast = v) } }
-        LookSlider("Saturation", look.saturation, 0f..2f, { signed(it - 1f) }) { v -> change { it.copy(saturation = v) } }
-        LookSlider("Warmth", look.warmth, -1f..1f, ::signed) { v -> change { it.copy(warmth = v) } }
-        LookSlider("Soften", look.blur, 0f..1f, ::pct) { v -> change { it.copy(blur = v) } }
-        LookSlider("Vignette", look.vignette, 0f..1f, ::pct) { v -> change { it.copy(vignette = v) } }
-        LookSlider("Grain", look.grain, 0f..1f, ::pct) { v -> change { it.copy(grain = v) } }
-        LookSlider("Edge fade", look.scrim, 0f..1f, ::pct, hint = "Darkens the top and bottom, behind the clock") { v -> change { it.copy(scrim = v) } }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Own dim", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    if (look.dim == null) "Using the shared dim (${pct(sharedDim)})" else "Just for this look",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    var pick by remember { mutableIntStateOf(0) }
+    val dimIndex = adjustments.size
+    Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(adjustments.size + 1) { i ->
+                val label: String
+                val changed: String?
+                if (i == dimIndex) {
+                    label = "Dim"
+                    changed = look.dim?.let(::pct)
+                } else {
+                    val a = adjustments[i]
+                    label = a.label
+                    val v = a.get(look)
+                    changed = if (kotlin.math.abs(v - a.neutral) > 0.005f) a.text(v) else null
+                }
+                FilterChip(
+                    selected = pick == i,
+                    onClick = { pick = i },
+                    label = { Text(if (changed != null) "$label $changed" else label) },
                 )
             }
-            Switch(checked = look.dim != null, onCheckedChange = { on -> change { it.copy(dim = if (on) sharedDim else null) } })
         }
-        look.dim?.let { d -> LookSlider("Dim", d, 0f..0.8f, ::pct) { v -> change { it.copy(dim = v) } } }
+        if (pick == dimIndex) {
+            val d = look.dim
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (d == null) "Using the shared dim (${pct(sharedDim)})" else "Its own dim",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = d != null, onCheckedChange = { on -> change { it.copy(dim = if (on) sharedDim else null) } })
+            }
+            d?.let { CompactSlider("Dim", it, 0f..0.8f, ::pct) { v -> change { l -> l.copy(dim = v) } } }
+        } else {
+            val a = adjustments[pick]
+            CompactSlider(a.label, a.get(look), a.range, a.text, onReset = { change { l -> a.set(l, a.neutral) } }) { v -> change { l -> a.set(l, v) } }
+        }
     }
 }
 
 @Composable
 private fun FrameTab(look: Look, shape: Shape, change: ((Look) -> Look) -> Unit) {
     val f = look.frame(shape)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Note("Pinch and drag the wallpaper to frame it. Each screen shape remembers its own framing, so the cover screen and the inner screen can show different parts of the photo. Double-tap the wallpaper to reset.")
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Shape.entries.forEach { sh ->
-                val set = look.frames[sh]?.let { it != Frame() } == true
-                FilterChip(
-                    selected = sh == shape,
-                    onClick = {},
-                    enabled = sh == shape,
-                    label = { Text(sh.label + if (set && sh != shape) " ✓" else "") },
-                )
-            }
-        }
-        LookSlider("Zoom", f.zoom, 1f..4f, { "${(it * 100).roundToInt()}%" }) { v ->
+    Column(Modifier.padding(top = 4.dp)) {
+        Text(
+            "Pinch and drag the wallpaper. ${shape.label} keeps its own framing; double-tap to reset.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 18.dp),
+        )
+        CompactSlider("Zoom", f.zoom, 1f..4f, { "${(it * 100).roundToInt()}%" }) { v ->
             change { it.withFrame(shape, f.copy(zoom = v, x = if (v <= 1.001f) 0f else f.x, y = if (v <= 1.001f) 0f else f.y)) }
         }
-        LookSlider("Left – right", f.x, -1f..1f, { "${(it * 100).roundToInt()}" }) { v -> change { it.withFrame(shape, f.copy(x = v)) } }
-        LookSlider("Up – down", f.y, -1f..1f, { "${(it * 100).roundToInt()}" }) { v -> change { it.withFrame(shape, f.copy(y = v)) } }
         Row(Modifier.padding(horizontal = 8.dp)) {
             TextButton(onClick = { change { it.withFrame(shape, f.copy(x = 0f, y = 0f)) } }) { Text("Centre") }
             TextButton(onClick = { change { it.withFrame(shape, Frame()) } }) { Text("Fill screen") }
         }
+    }
+}
+
+/** A one-line slider: name, track, value (tap the value to reset when there's a reset). */
+@Composable
+private fun CompactSlider(
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    label: (Float) -> String,
+    onReset: (() -> Unit)? = null,
+    onChange: (Float) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(84.dp))
+        Slider(value = value.coerceIn(range), onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f))
+        Text(
+            label(value),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            modifier = Modifier
+                .width(52.dp)
+                .clip(CircleShape)
+                .then(if (onReset != null) Modifier.clickable(onClick = onReset) else Modifier)
+                .padding(vertical = 6.dp),
+        )
     }
 }
 
