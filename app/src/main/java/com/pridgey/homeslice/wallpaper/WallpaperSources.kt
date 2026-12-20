@@ -36,6 +36,8 @@ object WallpaperSources {
 
     /** The id of a source that just fetched a new picture (the player and settings follow). */
     val updated = MutableStateFlow<Long?>(null)
+    /** The last thing that went wrong per source (cleared when it next works), for settings to show. */
+    val errors = MutableStateFlow<Map<Long, String>>(emptyMap())
 
     private val locks = HashMap<Long, Mutex>()
     private fun lock(id: Long) = synchronized(locks) { locks.getOrPut(id) { Mutex() } }
@@ -70,9 +72,20 @@ object WallpaperSources {
     suspend fun refresh(context: Context, item: WallpaperItem, notify: Boolean = true): Shot? = withContext(Dispatchers.IO) {
         lock(item.id).withLock {
             val old = current(context, item)
-            val next = runCatching { fetch(context, item, old) }
-                .onFailure { EventLog.log(EventLog.Tag.WALL, "source ${item.title}: $it") }
-                .getOrNull() ?: return@withLock old
+            val result = runCatching { fetch(context, item, old) }
+            result.exceptionOrNull()?.let {
+                EventLog.log(EventLog.Tag.WALL, "source ${item.title}: $it")
+                val why = when (it) {
+                    is java.net.UnknownHostException, is java.net.ConnectException, is java.net.SocketTimeoutException -> "Couldn't connect. Check your internet connection."
+                    else -> it.message?.replaceFirstChar { c -> c.uppercase() } ?: "Something went wrong."
+                }
+                errors.value = errors.value + (item.id to why)
+            }
+            val next = result.getOrNull() ?: run {
+                if (result.isSuccess) errors.value = errors.value + (item.id to "Nothing new to show right now.")
+                return@withLock old
+            }
+            errors.value = errors.value - item.id
             if (next.path != old?.path) old?.path?.let { File(it).delete() }
             prefs(context).edit().putString(
                 item.id.toString(),

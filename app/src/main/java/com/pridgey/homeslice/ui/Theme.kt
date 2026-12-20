@@ -53,6 +53,16 @@ object Motion {
     val press = spring<Float>(dampingRatio = 0.55f, stiffness = 900f)
     /** Ordinary fades and small moves. */
     val gentle = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)
+
+    // Full-screen panels (settings, pickers, editors): a short rise on a spring, so opening and
+    // closing feel the same everywhere and can be interrupted mid-way without a jump.
+    private val rise = spring(dampingRatio = 0.9f, stiffness = 520f, visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold)
+    private val fade = spring<Float>(dampingRatio = 1f, stiffness = 700f)
+    val panelIn = androidx.compose.animation.slideInVertically(rise) { it / 14 } + androidx.compose.animation.fadeIn(fade)
+    val panelOut = androidx.compose.animation.slideOutVertically(rise) { it / 14 } + androidx.compose.animation.fadeOut(fade)
+    /** Sheets that come up from the bottom edge (customizing a widget). */
+    val sheetIn = androidx.compose.animation.slideInVertically(rise) { it / 3 } + androidx.compose.animation.fadeIn(fade)
+    val sheetOut = androidx.compose.animation.slideOutVertically(rise) { it / 3 } + androidx.compose.animation.fadeOut(fade)
 }
 
 /** Text that sits directly on the wallpaper: white with a soft shadow, readable on anything. */

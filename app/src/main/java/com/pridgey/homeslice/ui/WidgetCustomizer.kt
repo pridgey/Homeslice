@@ -284,30 +284,14 @@ private fun Heading(text: String) {
 }
 
 @Composable
-private fun Label(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
+private fun Label(text: String) = Kit.Label(text)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Choices(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (value, label) ->
-            FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(label) })
-        }
-    }
-}
+private fun Choices(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) = Kit.Chips(options, selected, onSelect)
 
 @Composable
-private fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
+private fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) = Kit.Switch(title, subtitle, checked, onChange = onChange)
 
 /** A slider that shows its value and saves as you drag, so the widget updates live. */
 @Composable

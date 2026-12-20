@@ -290,28 +290,14 @@ internal fun paletteBrush(p: Palette): Brush {
 }
 
 @Composable
-private fun Label2(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp))
-}
+private fun Label2(text: String) = Kit.Label(text)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun <T> Chips(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (value, label) ->
-            FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(label) })
-        }
-    }
-}
+internal fun <T> Chips(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) = Kit.Chips(options, selected, onSelect)
 
 @Composable
 private fun PrefSwitch(title: String, subtitle: String?, pref: LauncherSettings.Pref<Boolean>) {
     val value by pref.state.collectAsStateWithLifecycle()
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        Switch(checked = value, onCheckedChange = { pref.set(it) })
-    }
+    Kit.Switch(title, subtitle, value) { pref.set(it) }
 }

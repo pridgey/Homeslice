@@ -12,6 +12,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +27,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.DropdownMenu
@@ -227,13 +231,26 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
                 app.apps.shortcuts(entry).map { it to app.apps.shortcutIcon(it)?.asImageBitmap() }
             }
         }
-        // Which app this menu is for.
-        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val hidden0 = remember(expanded) { entry.key in app.settings.hiddenApps.value }
+        // Which app this is, and the quick things you do to an app, as one compact row.
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             AppIcon(entry, 28.dp, 0)
             Spacer(Modifier.width(12.dp))
-            Text(entry.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         }
-        HorizontalDivider(Modifier.padding(bottom = 4.dp))
+        Row(Modifier.padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            QuickAction(Icons.Filled.Info, "Info") { onDismiss(); app.apps.openAppInfo(entry) }
+            QuickAction(Icons.Filled.Edit, "Rename") { onDismiss(); RenameRequest.entry.value = entry }
+            QuickAction(if (hidden0) Icons.Filled.Visibility else Icons.Filled.VisibilityOff, if (hidden0) "Show" else "Hide") {
+                onDismiss()
+                if (hidden0) app.settings.unhide(entry.key) else {
+                    app.settings.hide(entry.key)
+                    Undo.offer("Hid ${entry.label} from the drawer") { app.settings.unhide(entry.key) }
+                }
+            }
+            QuickAction(Icons.Filled.Delete, "Uninstall", danger = true) { onDismiss(); app.apps.uninstall(entry) }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
         val suggestions by produceState(emptyList<Pair<AppEntry, String>>(), entry.key) {
             value = withContext(Dispatchers.Default) {
                 val hidden = app.settings.hiddenApps.value
@@ -246,9 +263,8 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
         }
         val profile = remember(expanded) { actions.currentProfile() }
         val pinned = remember(expanded) { app.home.isPinned(entry.key, profile) }
-        val hidden = remember(expanded) { entry.key in app.settings.hiddenApps.value }
 
-        shortcuts.forEach { (shortcut, icon) ->
+        shortcuts.take(4).forEach { (shortcut, icon) ->
             DropdownMenuItem(
                 text = { Text(shortcut.shortLabel?.toString() ?: shortcut.id) },
                 leadingIcon = {
@@ -270,7 +286,7 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
-            suggestions.forEach { (other, why) ->
+            suggestions.take(2).forEach { (other, why) ->
                 DropdownMenuItem(
                     text = {
                         Column {
@@ -303,41 +319,6 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
                 onDismiss()
                 if (pinned) Undo.home(app, "Removed ${entry.label} from home") { app.home.removeApp(entry.key, profile) }
                 else app.home.addApp(entry.key, app.home.addTargets(profile))
-            },
-        )
-        DropdownMenuItem(
-            text = { Text(if (hidden) "Show in app drawer" else "Hide from app drawer") },
-            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                if (hidden) app.settings.unhide(entry.key) else {
-                    app.settings.hide(entry.key)
-                    Undo.offer("Hid ${entry.label}") { app.settings.unhide(entry.key) }
-                }
-            },
-        )
-        DropdownMenuItem(
-            text = { Text("Rename") },
-            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                RenameRequest.entry.value = entry
-            },
-        )
-        DropdownMenuItem(
-            text = { Text("App info") },
-            leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
-            onClick = {
-                onDismiss()
-                app.apps.openAppInfo(entry)
-            },
-        )
-        DropdownMenuItem(
-            text = { Text("Uninstall", color = MaterialTheme.colorScheme.error) },
-            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-            onClick = {
-                onDismiss()
-                app.apps.uninstall(entry)
             },
         )
     }
@@ -385,4 +366,21 @@ fun RenameDialogHost() {
             }
         },
     )
+}
+
+
+/** An icon with a small label under it, for the app menu's quick actions. */
+@Composable
+private fun QuickAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
+    val tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Column(
+        Modifier
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
+    }
 }

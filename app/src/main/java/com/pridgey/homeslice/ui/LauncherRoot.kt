@@ -44,6 +44,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
@@ -647,7 +654,8 @@ fun LauncherRoot(
                                     settingsStart = SettingsPage.HOME
                                     settingsOpen = true
                                 },
-                                onListSettings = {
+                                isDefaultHome = defaultHome,
+                            onListSettings = {
                                     menuOpen = false
                                     settingsStart = SettingsPage.LIST
                                     settingsOpen = true
@@ -665,8 +673,8 @@ fun LauncherRoot(
 
             AnimatedVisibility(
                 visible = settingsOpen && studio == null,
-                enter = slideInVertically(tween(280)) { it / 10 } + fadeIn(tween(220)),
-                exit = slideOutVertically(tween(220)) { it / 10 } + fadeOut(tween(180)),
+                enter = Motion.panelIn,
+                exit = Motion.panelOut,
             ) {
                 SettingsScreen(
                     apps = apps,
@@ -686,8 +694,8 @@ fun LauncherRoot(
 
             AnimatedVisibility(
                 visible = pickerOpen,
-                enter = slideInVertically(tween(280)) { it / 10 } + fadeIn(tween(220)),
-                exit = slideOutVertically(tween(220)) { it / 10 } + fadeOut(tween(180)),
+                enter = Motion.panelIn,
+                exit = Motion.panelOut,
             ) {
                 WidgetPicker(
                     title = if (pickerStack != null) "Stack a widget" else "Add a widget",
@@ -710,8 +718,8 @@ fun LauncherRoot(
             customizing?.let { lastCustomizing[0] = it }
             AnimatedVisibility(
                 visible = customizing != null,
-                enter = slideInVertically(tween(300)) { it / 3 } + fadeIn(tween(220)),
-                exit = slideOutVertically(tween(220)) { it / 3 } + fadeOut(tween(180)),
+                enter = Motion.sheetIn,
+                exit = Motion.sheetOut,
             ) {
                 lastCustomizing[0]?.let { (id, child) ->
                     WidgetCustomizer(itemId = id, childId = child, onClose = { customizing = null })
@@ -752,6 +760,7 @@ private fun HomeMenu(
     onWallpaper: () -> Unit,
     onHomeStyle: () -> Unit,
     onListSettings: () -> Unit,
+    isDefaultHome: Boolean = true,
 ) {
     val context = LocalContext.current
     val ls = LocalActions.current.app.settings
@@ -779,21 +788,24 @@ private fun HomeMenu(
                         .fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(vertical = 8.dp)) {
-                        MenuRow(Icons.Filled.Add, "Add widget", onAddWidget)
-                        MenuRow(Icons.Filled.Edit, "Edit home screen", onEditHome)
-                        MenuRow(Icons.Filled.Star, "Wallpapers", onWallpaper)
-                        MenuRow(Icons.AutoMirrored.Filled.List, "Home style", onHomeStyle)
-                        if (wideStyle == "LIST" || narrowStyle == "LIST") MenuRow(Icons.Filled.Menu, "Customize list", onListSettings)
+                        MenuRow(Icons.Outlined.Widgets, "Add widget", onAddWidget)
+                        MenuRow(Icons.Outlined.Edit, "Edit home screen", onEditHome)
+                        MenuRow(Icons.Outlined.Wallpaper, "Wallpaper", onWallpaper)
+                        MenuRow(Icons.Outlined.Dashboard, "Home style", onHomeStyle)
+                        if (wideStyle == "LIST" || narrowStyle == "LIST") MenuRow(Icons.AutoMirrored.Outlined.FormatListBulleted, "Customize list", onListSettings)
                         val update by com.pridgey.homeslice.update.Updater.state.collectAsStateWithLifecycle()
                         MenuRow(
-                            Icons.Filled.Settings,
-                            if (update is com.pridgey.homeslice.update.Updater.State.Available) "Homeslice settings · update ready" else "Homeslice settings",
+                            Icons.Outlined.Settings,
+                            if (update is com.pridgey.homeslice.update.Updater.State.Available) "Settings · update ready" else "Settings",
                             onSettings,
                         )
-                        MenuRow(Icons.Filled.Home, "Default home app") {
-                            onDismiss()
-                            runCatching {
-                                context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        // Only needed until Homeslice is the home app.
+                        if (!isDefaultHome) {
+                            MenuRow(Icons.Outlined.Home, "Make Homeslice your home app") {
+                                onDismiss()
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
                             }
                         }
                     }

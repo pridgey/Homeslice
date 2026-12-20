@@ -176,15 +176,7 @@ private fun Step(title: String, body: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Toggle(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
-    }
-}
+private fun Toggle(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) = Kit.Switch(title, subtitle, checked, enabled, onChange)
 
 @Composable
 private fun Toggle(title: String, subtitle: String?, pref: LauncherSettings.Pref<Boolean>) {

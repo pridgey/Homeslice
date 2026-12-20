@@ -239,44 +239,24 @@ private fun PreviewRail(text: Color, accent: Color) {
 // ---- small building blocks, styled like the rest of settings ----
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            content()
-        }
-    }
-}
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) = Kit.Group(title, content)
 
 @Composable
-private fun Sub(text: String) {
-    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-}
+private fun Sub(text: String) = Kit.Label(text)
 
 @Composable
-private fun Note(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
+private fun Note(text: String) = Kit.Hint(text)
 
 @Composable
 private fun PrefChips(pref: LauncherSettings.Pref<String>, options: List<Pair<String, String>>) {
     val value by pref.state.collectAsStateWithLifecycle()
-    Chips(options, value) { pref.set(it) }
+    Kit.Chips(options, value) { pref.set(it) }
 }
 
 @Composable
 private fun Toggle(title: String, subtitle: String?, pref: LauncherSettings.Pref<Boolean>) {
     val on by pref.state.collectAsStateWithLifecycle()
-    Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { pref.set(!on) }.padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        Switch(checked = on, onCheckedChange = { pref.set(it) })
-    }
+    Kit.Switch(title, subtitle, on) { pref.set(it) }
 }
 
 @Composable

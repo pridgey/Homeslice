@@ -229,8 +229,8 @@ private fun StudioScreen(target: WallpaperStudio.Target, onClose: () -> Unit) {
         // ---- The editing panel: compact and floating, so the wallpaper stays the star ----
         AnimatedVisibility(
             visible = !sheetHidden,
-            enter = slideInVertically(tween(260)) { it / 2 } + fadeIn(tween(200)),
-            exit = slideOutVertically(tween(200)) { it / 2 } + fadeOut(tween(150)),
+            enter = Motion.sheetIn,
+            exit = Motion.sheetOut,
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             Surface(

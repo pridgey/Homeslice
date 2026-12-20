@@ -13,6 +13,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Swipe
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
@@ -87,15 +96,15 @@ import kotlin.math.roundToInt
 
 /** The pages of settings. */
 enum class SettingsPage(val title: String, val icon: ImageVector) {
-    HOME("Home screen", Icons.Filled.Home),
-    LIST("List home", Icons.Filled.Menu),
-    FOLD("Folded & unfolded", Icons.Filled.Phone),
-    WALLPAPER("Wallpaper", Icons.Filled.Star),
-    WIDGETS("Widgets", Icons.Filled.AccountBox),
-    ICONS("Icons", Icons.Filled.Face),
-    DRAWER("App drawer", Icons.AutoMirrored.Filled.List),
-    GESTURES("Gestures & navigation", Icons.Filled.ThumbUp),
-    ADVANCED("Advanced", Icons.Filled.Build),
+    HOME("Home screen", Icons.Outlined.Home),
+    LIST("List home", Icons.AutoMirrored.Outlined.FormatListBulleted),
+    FOLD("Folded & unfolded", Icons.Outlined.Devices),
+    WALLPAPER("Wallpaper", Icons.Outlined.Wallpaper),
+    WIDGETS("Widgets", Icons.Outlined.Widgets),
+    ICONS("Icons", Icons.Outlined.Apps),
+    DRAWER("App drawer", Icons.Outlined.GridView),
+    GESTURES("Gestures & navigation", Icons.Outlined.Swipe),
+    ADVANCED("Advanced", Icons.Outlined.Tune),
 }
 
 /**
@@ -226,7 +235,9 @@ private fun SettingsHome(s: LauncherSettings, open: (SettingsPage) -> Unit) {
     SetupCard()
     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(vertical = 6.dp)) {
-            SettingsPage.entries.forEachIndexed { i, p ->
+            // List home only matters when one of the homes uses it.
+            val pages = SettingsPage.entries.filter { it != SettingsPage.LIST || wide == "LIST" || narrow == "LIST" }
+            pages.forEachIndexed { i, p ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -245,7 +256,7 @@ private fun SettingsHome(s: LauncherSettings, open: (SettingsPage) -> Unit) {
                     }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (i < SettingsPage.entries.lastIndex) HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                if (i < pages.lastIndex) HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
     }
@@ -301,21 +312,7 @@ private fun SetupStep(title: String, detail: String, action: String, onClick: ()
 
 /** A titled group of options on a rounded card. */
 @Composable
-private fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) {
-    Column {
-        if (title != null) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 16.dp, bottom = 6.dp, top = 8.dp),
-            )
-        }
-        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
-        }
-    }
-}
+private fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) = Kit.Group(title, content)
 
 @Composable
 private fun HomePage(s: LauncherSettings, onEditHome: () -> Unit, openList: () -> Unit) {
@@ -483,9 +480,7 @@ private fun AdvancedPage(onOpenDebug: () -> Unit) {
 }
 
 @Composable
-private fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
+private fun Hint(text: String) = Kit.Hint(text)
 
 /** Radio options for a text setting: value to (title, subtitle). */
 @Composable
@@ -528,28 +523,12 @@ private fun CopyLayoutButtons() {
 }
 
 @Composable
-private fun Label(text: String) {
-    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-}
+private fun Label(text: String) = Kit.Label(text)
 
 @Composable
 private fun SwitchRow(title: String, subtitle: String?, pref: LauncherSettings.Pref<Boolean>) {
     val checked by pref.state.collectAsStateWithLifecycle()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable { pref.set(!checked) }
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = { pref.set(it) })
-    }
+    Kit.Switch(title, subtitle, checked) { pref.set(it) }
 }
 
 @Composable

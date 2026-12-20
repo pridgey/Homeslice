@@ -121,6 +121,14 @@ fun NowShowingCard(s: LauncherSettings, item: WallpaperItem?, count: Int, onLibr
                 Text("Now showing", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text(shown.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 caption?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                val errors by WallpaperSources.errors.collectAsStateWithLifecycle()
+                if (shown.kind == WallpaperKind.SOURCE) {
+                    val err = item?.let { errors[it.id] }
+                    when {
+                        err != null -> Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        thumb == null -> Text("Fetching the first photo…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 Text(
                     buildString {
                         append(if (shown.look != null) "Its own look" else "Shared look")
@@ -301,23 +309,8 @@ fun WallpaperMotionSettings(s: LauncherSettings) {
 }
 
 @Composable
-private fun ToggleLine(title: String, subtitle: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { onChange(!on) }.padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = on, onCheckedChange = onChange)
-    }
-}
+private fun ToggleLine(title: String, subtitle: String, on: Boolean, onChange: (Boolean) -> Unit) = Kit.Switch(title, subtitle, on, onChange = onChange)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (v, label) -> FilterChip(selected = v == selected, onClick = { onSelect(v) }, label = { Text(label) }) }
-    }
-}
+private fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) = Kit.Chips(options, selected, onSelect)
