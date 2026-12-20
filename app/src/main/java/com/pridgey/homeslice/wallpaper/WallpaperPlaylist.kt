@@ -4,7 +4,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** What a wallpaper in the playlist is. */
-enum class WallpaperKind { PHOTO, VIDEO, SCENE }
+enum class WallpaperKind { PHOTO, VIDEO, SCENE, SOURCE }
+
+/** Where a SOURCE wallpaper gets its photos. Each refreshes on its own schedule. */
+enum class SourceKind(val label: String, val blurb: String) {
+    ON_THIS_DAY("On this day", "Your own photos from this date in past years"),
+    BING("Bing daily", "Bing's photo of the day, from around the world"),
+    APOD("NASA picture of the day", "Astronomy Picture of the Day"),
+    UNSPLASH("Unsplash", "Photos for a search term (needs a free access key)"),
+    REDDIT("Reddit", "Top image posts from a subreddit this week"),
+    IMMICH("Immich", "An album from your Immich server"),
+}
 
 /** Built-in animated scenes, drawn by shaders. All original. */
 enum class Scene(val label: String) {
@@ -32,12 +42,31 @@ data class WallpaperItem(
     val uri: String? = null,
     val scene: Scene? = null,
     val palette: Palette = Palette.SYSTEM,
+    /** Its own look, or null to use the shared one. */
+    val look: Look? = null,
+    // ---- SOURCE ----
+    val source: SourceKind? = null,
+    /** The subreddit, Unsplash search, or Immich album id. */
+    val query: String? = null,
+    /** Immich server address, and the album's name for display. */
+    val server: String? = null,
+    val albumName: String? = null,
+    /** Unsplash access key or Immich API key. */
+    val key: String? = null,
+    /** Minutes between new photos; 0 = a new one each time it comes up. */
+    val refresh: Int = 1440,
 ) {
     val title: String
         get() = when (kind) {
             WallpaperKind.PHOTO -> "Photo"
             WallpaperKind.VIDEO -> "Video"
             WallpaperKind.SCENE -> "${scene?.label ?: "Scene"} · ${palette.label}"
+            WallpaperKind.SOURCE -> when (source) {
+                SourceKind.REDDIT -> "r/${query.orEmpty()}"
+                SourceKind.UNSPLASH -> "Unsplash · ${query.orEmpty()}"
+                SourceKind.IMMICH -> "Immich · ${albumName ?: "album"}"
+                else -> source?.label ?: "Source"
+            }
         }
 
     fun toJson() = JSONObject().apply {
@@ -46,6 +75,13 @@ data class WallpaperItem(
         uri?.let { put("uri", it) }
         scene?.let { put("scene", it.name) }
         put("palette", palette.name)
+        look?.let { put("look", it.toJson()) }
+        source?.let { put("source", it.name) }
+        query?.let { put("query", it) }
+        server?.let { put("server", it) }
+        albumName?.let { put("album", it) }
+        key?.let { put("key", it) }
+        if (kind == WallpaperKind.SOURCE) put("refresh", refresh)
     }
 
     companion object {
@@ -56,6 +92,13 @@ data class WallpaperItem(
                 uri = o.optString("uri").ifEmpty { null },
                 scene = o.optString("scene").ifEmpty { null }?.let { runCatching { Scene.valueOf(it) }.getOrNull() },
                 palette = runCatching { Palette.valueOf(o.optString("palette", "SYSTEM")) }.getOrDefault(Palette.SYSTEM),
+                look = o.optJSONObject("look")?.let { Look.fromJson(it) },
+                source = o.optString("source").ifEmpty { null }?.let { runCatching { SourceKind.valueOf(it) }.getOrNull() },
+                query = o.optString("query").ifEmpty { null },
+                server = o.optString("server").ifEmpty { null },
+                albumName = o.optString("album").ifEmpty { null },
+                key = o.optString("key").ifEmpty { null },
+                refresh = o.optInt("refresh", 1440),
             )
         }.getOrNull()
     }
@@ -105,6 +148,7 @@ object WallpaperPlaylist {
         val list = parse(settings.wallpaperItems.value)
         val showing = showingId(settings, list)
         list.filter { it.id in ids }.forEach { com.pridgey.homeslice.ui.MediaThumbs.deleteIfCopied(context, it.uri) }
+        WallpaperSources.forget(context, ids)
         save(settings, list.filterNot { it.id in ids }, showing)
     }
 
@@ -114,6 +158,24 @@ object WallpaperPlaylist {
         val showing = showingId(settings, list)
         val (moved, rest) = list.partition { it.id in ids }
         save(settings, if (toStart) moved + rest else rest + moved, showing)
+    }
+
+    /** Sets one item's own look (null goes back to the shared look). */
+    fun setLook(settings: com.pridgey.homeslice.settings.LauncherSettings, id: Long, look: Look?) {
+        val list = parse(settings.wallpaperItems.value)
+        settings.wallpaperItems.set(encode(list.map { if (it.id == id) it.copy(look = look) else it }))
+    }
+
+    /** Gives every item the colour part of [look] (each keeps its own framing). */
+    fun applyLookToAll(settings: com.pridgey.homeslice.settings.LauncherSettings, look: Look) {
+        val list = parse(settings.wallpaperItems.value)
+        settings.wallpaperItems.set(encode(list.map { item -> item.copy(look = look.colourOnly().copy(frames = item.look?.frames.orEmpty())) }))
+        settings.wallpaperLook.set(look.colourOnly().toJson().toString())
+    }
+
+    fun replace(settings: com.pridgey.homeslice.settings.LauncherSettings, item: WallpaperItem) {
+        val list = parse(settings.wallpaperItems.value)
+        settings.wallpaperItems.set(encode(list.map { if (it.id == item.id) item else it }))
     }
 
     fun showNow(settings: com.pridgey.homeslice.settings.LauncherSettings, id: Long) {
@@ -140,6 +202,7 @@ object WallpaperPlaylist {
     /** Commands the launcher sends the wallpaper player. */
     const val CMD_FOLD = "com.pridgey.homeslice.FOLD"      // z = 1 unfolded, 0 folded
     const val CMD_DRAWER = "com.pridgey.homeslice.DRAWER"  // x = drawer progress 0..1
+    const val CMD_LOOK = "com.pridgey.homeslice.LOOK" // extras: id, look (JSON; absent ends the preview)
     const val CMD_PAN = "com.pridgey.homeslice.PAN" // extras: pan (-1..1, or NaN for none)
     const val CMD_FOLD_BLUR = "com.pridgey.homeslice.FOLD_BLUR" // extras: strength, hinge, side
     const val CMD_NEXT = "com.pridgey.homeslice.NEXT"      // show the next wallpaper now

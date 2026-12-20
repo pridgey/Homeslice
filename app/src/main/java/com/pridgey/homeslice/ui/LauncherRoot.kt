@@ -346,6 +346,7 @@ fun LauncherRoot(
         app.settings.wallpaperItems.state.collectAsStateWithLifecycle().value,
         app.settings.wallpaperIndex.state.collectAsStateWithLifecycle().value,
         app.settings.wallpaperDim.state.collectAsStateWithLifecycle().value,
+        com.pridgey.homeslice.wallpaper.WallpaperSources.updated.collectAsStateWithLifecycle().value,
     )
     LaunchedEffect(toneKeys) { WallpaperTone.refresh(context, app.settings) }
     DisposableEffect(Unit) {

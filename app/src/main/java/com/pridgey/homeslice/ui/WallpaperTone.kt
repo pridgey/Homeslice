@@ -121,7 +121,8 @@ object WallpaperTone {
                         } else item.palette.colors
                         Reading(colors.map { luma(it) }.average().toFloat(), Color(colors[1]), Color(colors[1]), 0.15f)
                     }
-                    else -> item.uri?.let { MediaThumbs.load(context, Uri.parse(it), 128) }?.let { measure(it.asAndroidBitmap()) }
+                    else -> com.pridgey.homeslice.wallpaper.WallpaperSources.displayUri(context, item)
+                        ?.let { MediaThumbs.load(context, Uri.parse(it), 128) }?.let { measure(it.asAndroidBitmap()) }
                         ?: Reading(0.3f, Color.White, null, 0.3f)
                 }
                 // Dimming calms a picture down as well as darkening it.

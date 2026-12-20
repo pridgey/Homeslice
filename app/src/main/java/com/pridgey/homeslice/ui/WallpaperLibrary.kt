@@ -226,9 +226,11 @@ fun WallpaperLibrary(s: LauncherSettings, onClose: () -> Unit) {
 @Composable
 fun LibraryThumb(item: WallpaperItem, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var tried by remember(item.uri) { mutableStateOf(false) }
-    val thumb by produceState(item.uri?.let { MediaThumbs.cached(Uri.parse(it)) }, item.uri) {
-        if (value == null) value = item.uri?.let { MediaThumbs.load(context, Uri.parse(it), 256) }
+    val sourceTick by com.pridgey.homeslice.wallpaper.WallpaperSources.updated.collectAsStateWithLifecycle()
+    val shown = remember(item, sourceTick) { com.pridgey.homeslice.wallpaper.WallpaperSources.displayUri(context, item) }
+    var tried by remember(shown) { mutableStateOf(false) }
+    val thumb by produceState(shown?.let { MediaThumbs.cached(Uri.parse(it)) }, shown) {
+        if (value == null) value = shown?.let { MediaThumbs.load(context, Uri.parse(it), 256) }
         tried = true
     }
     Box(modifier.background(swatch(item))) {
@@ -239,6 +241,13 @@ fun LibraryThumb(item: WallpaperItem, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center),
+            )
+        } else if (item.kind == WallpaperKind.SOURCE && thumb == null) {
+            Text(
+                item.source?.label ?: "Source",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center).padding(6.dp),
             )
         } else if (item.uri != null && thumb == null && tried) {
             Text("Can't read", style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.align(Alignment.Center))

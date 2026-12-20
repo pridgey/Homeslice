@@ -155,10 +155,48 @@ class FrameInfo(
     val axisY: Boolean = false,
     /** Sideways drift for home pages, in picture widths. */
     val pan: Float = 0f,
+    /** Ken Burns drift and tilt: extra zoom, then x and y shifts (screen UV), inside that zoom's room. */
+    val motionZoom: Float = 1f,
+    val motionX: Float = 0f,
+    val motionY: Float = 0f,
+    /** Room-light tuning: extra dim and colour (1,1,1 = none). */
+    val ambientDim: Float = 0f,
+    val tint: FloatArray = floatArrayOf(1f, 1f, 1f),
 )
 
 /** One wallpaper on screen. */
 abstract class Layer {
+    /** How this wallpaper is shown; set by the player, changed live by the editor. */
+    var look: Look = Look()
+        private set
+    private var colour = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
+    private var colourOffset = FloatArray(3)
+
+    fun setLook(l: Look, accent: Int) {
+        look = l
+        val m = ColourFx.matrix(l, accent)
+        // ColorMatrix rows become the columns of a GL (column-major) mat4.
+        colour = FloatArray(16) { i -> val col = i / 4; val row = i % 4; m[row * 5 + col] }
+        colourOffset = floatArrayOf(m[4] / 255f, m[9] / 255f, m[14] / 255f)
+    }
+
+    /** The look's uniforms, and the framing for the screen's shape. */
+    protected fun setLookUniforms(p: Program, f: FrameInfo) {
+        GLES20.glUniformMatrix4fv(p.u("uColor"), 1, false, colour, 0)
+        GLES20.glUniform3f(p.u("uColorOff"), colourOffset[0], colourOffset[1], colourOffset[2])
+        val fr = look.frame(Shape.of(f.width, f.height))
+        GLES20.glUniform3f(p.u("uFrame"), fr.zoom.coerceIn(1f, 4f), fr.x.coerceIn(-1f, 1f), fr.y.coerceIn(-1f, 1f))
+        GLES20.glUniform3f(p.u("uMotion"), f.motionZoom, f.motionX, f.motionY)
+        GLES20.glUniform1f(p.u("uBlur"), look.blur.coerceIn(0f, 1f))
+        GLES20.glUniform1f(p.u("uVig"), look.vignette.coerceIn(0f, 1f))
+        GLES20.glUniform1f(p.u("uGrain"), look.grain.coerceIn(0f, 1f))
+        GLES20.glUniform1f(p.u("uScrim"), look.scrim.coerceIn(0f, 1f))
+        GLES20.glUniform3f(p.u("uTint"), f.tint[0], f.tint[1], f.tint[2])
+        // The look's own dim replaces the shared one; room light adds on top.
+        val dim = (look.dim ?: f.dim).coerceIn(0f, 0.9f)
+        GLES20.glUniform1f(p.u("uDim"), (1f - (1f - dim) * (1f - f.ambientDim)).coerceIn(0f, 0.95f))
+    }
+
     /** Needs drawing every frame (scenes); videos ask for frames themselves. */
     abstract val animated: Boolean
     open val ready: Boolean get() = true
@@ -245,6 +283,7 @@ class PhotoLayer(private val bitmap: Bitmap) : Layer() {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
         GLES20.glUniform1i(program.u("uImage"), 0)
         setCommon(program, f, alpha, multiply(FLIP_Y, cropMatrix(bw, bh, f.width, f.height)))
+        setLookUniforms(program, f)
         drawQuad(program)
     }
 
@@ -342,6 +381,7 @@ class VideoLayer(context: Context, uri: Uri, handler: Handler, private val onFra
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture)
         GLES20.glUniform1i(program.u("uImage"), 0)
         setCommon(program, f, alpha, multiply(stMatrix, cropMatrix(videoW, videoH, f.width, f.height)))
+        setLookUniforms(program, f)
         drawQuad(program)
     }
 
@@ -362,6 +402,7 @@ class SceneLayer(scene: Scene, private val colors: IntArray) : Layer() {
     override fun draw(f: FrameInfo, alpha: Float) {
         GLES20.glUseProgram(program.id)
         setCommon(program, f, alpha, IDENTITY)
+        setLookUniforms(program, f)
         GLES20.glUniform1f(program.u("uTime"), f.time)
         GLES20.glUniform2f(program.u("uRes"), f.width.toFloat(), f.height.toFloat())
         listOf("uC0", "uC1", "uC2").forEachIndexed { i, name ->
@@ -413,6 +454,15 @@ object Shaders {
         uniform float uAspect;
         uniform float uAxisY;
         uniform float uPan;
+        uniform mat4 uColor;
+        uniform vec3 uColorOff;
+        uniform vec3 uFrame;
+        uniform vec3 uMotion;
+        uniform float uBlur;
+        uniform float uVig;
+        uniform float uGrain;
+        uniform float uScrim;
+        uniform vec3 uTint;
         float foldD(vec2 uv) {
             float span = uSide > 0.0 ? 1.0 - uHinge : uHinge;
             float t = mix(uv.x, uv.y, uAxisY);
@@ -424,6 +474,10 @@ object Shaders {
             vec2 k = mix(vec2(1.0 - uFold * 0.16 * d, 1.0 - uFold * 0.07 * d), vec2(1.0 - uFold * 0.07 * d, 1.0 - uFold * 0.16 * d), uAxisY);
             uv = h + (uv - h) * k;
             vec2 z = (uv - 0.5) / uZoom + 0.5 + vec2(uPan, 0.0);
+            // The look's framing for this screen, then drift and tilt, each inside the room its zoom leaves.
+            float fz = max(uFrame.x, 1.0);
+            z = (z - 0.5) / fz + 0.5 + vec2(uFrame.y, -uFrame.z) * (0.5 - 0.5 / fz);
+            z = (z - 0.5) / max(uMotion.x, 1.0) + 0.5 + uMotion.yz;
             return (uTex * vec4(z, 0.0, 1.0)).xy;
         }
         float foldShade(vec2 uv) {
@@ -432,7 +486,23 @@ object Shaders {
         }
         float foldRadius(vec2 uv) {
             float d = foldD(uv);
-            return uFold * d * d * d * 0.09;
+            return max(uFold * d * d * d * 0.09, uBlur * 0.03);
+        }
+        /** The look's colour, then vignette, edge fade, room-light tint and grain. */
+        vec3 finish(vec3 c) {
+            c = clamp((uColor * vec4(c, 1.0)).rgb + uColorOff, 0.0, 1.0);
+            vec2 q = (vUv - 0.5) * vec2(max(uAspect, 1.0), max(1.0 / max(uAspect, 0.001), 1.0));
+            float v = smoothstep(0.32, 0.95, length(q) * 1.15);
+            c *= 1.0 - uVig * 0.8 * v;
+            float edge = smoothstep(0.72, 1.0, vUv.y) * 0.8 + smoothstep(0.28, 0.0, vUv.y);
+            c *= 1.0 - uScrim * 0.6 * clamp(edge, 0.0, 1.0);
+            c *= uTint;
+            if (uGrain > 0.0) {
+                highp vec2 g = floor(gl_FragCoord.xy);
+                float n = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+                c += n * uGrain * 0.14;
+            }
+            return clamp(c, 0.0, 1.0);
         }
     """
 
@@ -460,7 +530,7 @@ object Shaders {
         uniform float uDim;
         ${sampled("uImage")}
         void main() {
-            vec3 c = sampleFold(vUv) * foldShade(vUv) * (1.0 - uDim);
+            vec3 c = finish(sampleFold(vUv)) * foldShade(vUv) * (1.0 - uDim);
             gl_FragColor = vec4(c, 1.0) * uAlpha;
         }
     """.trimIndent()
@@ -474,7 +544,7 @@ object Shaders {
         uniform float uDim;
         ${sampled("uImage")}
         void main() {
-            vec3 c = sampleFold(vUv) * foldShade(vUv) * (1.0 - uDim);
+            vec3 c = finish(sampleFold(vUv)) * foldShade(vUv) * (1.0 - uDim);
             gl_FragColor = vec4(c, 1.0) * uAlpha;
         }
     """.trimIndent()
@@ -513,7 +583,7 @@ object Shaders {
             vec2 p = coords();
             vec3 col = vec3(0.0);
             $body
-            gl_FragColor = vec4(col * foldShade(vUv) * (1.0 - uDim), 1.0) * uAlpha;
+            gl_FragColor = vec4(finish(col) * foldShade(vUv) * (1.0 - uDim), 1.0) * uAlpha;
         }
     """.trimIndent()
 

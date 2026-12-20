@@ -73,6 +73,16 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
     private val ease = DecelerateInterpolator(2f)
     private var choreographer: Choreographer? = null
 
+    /** A look being edited, shown on the matching item instead of its saved one. */
+    private var previewLook: Look? = null
+    private var previewId = Long.MIN_VALUE
+    // Tilt and room light, from sensors (written on the main thread, read on the render thread).
+    @Volatile private var tiltX = 0f
+    @Volatile private var tiltY = 0f
+    @Volatile private var ambientDim = 0f
+    @Volatile private var ambientWarm = 0f
+    private val motion = MotionSensors()
+
     // ---- main-thread state ----
     private var lastArea = 0L
     private var screenTurnedOn = false
@@ -92,11 +102,30 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
                 .collect { item -> gl.post { show(item) } }
         }
         scope.launch { settings.wallpaperDim.state.collect { gl.post { requestFrame() } } }
+        // The shared look, and the motion settings.
+        scope.launch { settings.wallpaperLook.state.collect { gl.post { refreshLooks() } } }
+        scope.launch {
+            combine(settings.wallpaperTilt.state, settings.wallpaperAmbient.state, settings.wallpaperKenBurns.state) { a, b, c -> Triple(a, b, c) }
+                .collect { updateSensors(); gl.post { requestFrame() } }
+        }
+        // A photo source fetched a new picture: show it if that source is on screen.
+        scope.launch {
+            WallpaperSources.updated.collect { id ->
+                if (id == null) return@collect
+                gl.post {
+                    if (id == currentId) {
+                        currentId = Long.MIN_VALUE + 1 // let show() load it again, crossfading
+                        show(wanted())
+                    }
+                }
+            }
+        }
         EventLog.log(Tag.WALL, "engine created${if (isPreview) " (preview)" else ""}")
     }
 
     fun destroy() {
         main.removeCallbacks(rotateCheck)
+        main.post { motion.stop(context) }
         runCatching { context.unregisterReceiver(screenReceiver) }
         scope.cancel()
         runOnGl { teardown() }
@@ -138,6 +167,7 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
 
     fun visibilityChanged(visible: Boolean) {
         isVisible = visible
+        updateSensors()
         gl.post {
             this.visible = visible
             if (visible && !frozen()) {
@@ -206,6 +236,15 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
                 }
             }
             WallpaperPlaylist.CMD_NEXT -> main.post { advance("asked") }
+            WallpaperPlaylist.CMD_LOOK -> {
+                val id = extras?.getLong("id", Long.MIN_VALUE) ?: Long.MIN_VALUE
+                val look = extras?.getString("look")?.let { Look.parse(it) }
+                gl.post {
+                    previewId = if (look == null) Long.MIN_VALUE else id
+                    previewLook = look
+                    refreshLooks()
+                }
+            }
         }
     }
 
@@ -257,6 +296,9 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
     private fun show(item: WallpaperItem) {
         if (!core.ready) return
         if (item.id == currentId && current != null) {
+            // Same wallpaper: its look may have changed.
+            current?.setLook(lookFor(item), accent())
+            requestFrame()
             // Back to what's already showing: drop anything half-loaded.
             next?.release()
             next = null
@@ -268,12 +310,31 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
         next = null
         nextId = item.id
         when (item.kind) {
-            WallpaperKind.SCENE -> adopt(item.id, SceneLayer(item.scene ?: Scene.AURORA, colors(item.palette)))
+            WallpaperKind.SCENE -> adopt(item.id, SceneLayer(item.scene ?: Scene.AURORA, colors(item.palette)).also { it.setLook(lookFor(item), accent()) })
             WallpaperKind.VIDEO -> {
                 val uri = item.uri?.let(Uri::parse) ?: return
                 adopt(item.id, VideoLayer(context, uri, gl) { gl.post { requestFrame() } }.also {
+                    it.setLook(lookFor(item), accent())
                     if (!visible || frozen()) it.pause()
                 })
+            }
+            WallpaperKind.SOURCE -> {
+                val maxPx = maxOf(core.width, core.height, 2600)
+                decoder.execute {
+                    // The source's latest picture; fetch one first if it has none yet.
+                    var shot = WallpaperSources.current(context, item)
+                    if (shot == null) shot = kotlinx.coroutines.runBlocking { WallpaperSources.refresh(context, item, notify = false) }
+                    else if (WallpaperSources.due(item, shot)) scope.launch(Dispatchers.IO) { WallpaperSources.refresh(context, item) }
+                    val bitmap = shot?.let { decode(Uri.fromFile(java.io.File(it.path)), maxPx) }
+                    gl.post {
+                        if (bitmap == null || nextId != item.id || !core.ready) {
+                            bitmap?.recycle()
+                            if (bitmap == null && nextId == item.id) nextId = Long.MIN_VALUE
+                            return@post
+                        }
+                        adopt(item.id, PhotoLayer(bitmap).also { it.setLook(lookFor(item), accent()) })
+                    }
+                }
             }
             WallpaperKind.PHOTO -> {
                 val uri = item.uri?.let(Uri::parse) ?: return
@@ -285,7 +346,7 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
                             bitmap?.recycle()
                             return@post
                         }
-                        adopt(item.id, PhotoLayer(bitmap))
+                        adopt(item.id, PhotoLayer(bitmap).also { it.setLook(lookFor(item), accent()) })
                     }
                 }
             }
@@ -304,6 +365,41 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
             fadeStart = 0L // starts when the layer has its first frame
         }
         requestFrame()
+    }
+
+    /** The look an item shows with: one being edited, its own, or the shared one. */
+    private fun lookFor(item: WallpaperItem): Look =
+        previewLook?.takeIf { previewId == item.id } ?: item.look ?: Look.parse(settings.wallpaperLook.value)
+
+    private fun accent(): Int = runCatching { context.getColor(android.R.color.system_accent1_300) }.getOrDefault(0xFFFFB74D.toInt())
+
+    /** Re-applies looks to what's on screen (after an edit or a change to the shared look). */
+    private fun refreshLooks() {
+        val list = items()
+        list.firstOrNull { it.id == currentId }?.let { current?.setLook(lookFor(it), accent()) }
+        list.firstOrNull { it.id == nextId }?.let { next?.setLook(lookFor(it), accent()) }
+        requestFrame()
+    }
+
+    /** Starts or stops the tilt and light sensors to match the settings and visibility. */
+    private fun updateSensors() {
+        main.post {
+            motion.update(
+                context,
+                tilt = isVisible && settings.wallpaperTilt.value && !isPreview,
+                light = isVisible && settings.wallpaperAmbient.value && !isPreview,
+                onTilt = { x, y ->
+                    tiltX = x
+                    tiltY = y
+                    gl.post { requestFrame() }
+                },
+                onLight = { dim, warm ->
+                    ambientDim = dim
+                    ambientWarm = warm
+                    gl.post { requestFrame() }
+                },
+            )
+        }
     }
 
     private fun decode(uri: Uri, maxPx: Int): Bitmap? = runCatching {
@@ -341,7 +437,9 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
         val now = SystemClock.uptimeMillis()
         val fading = next?.ready == true
         val zooming = zoomMs > 0 && now - zoomStart < zoomMs
-        val sceneMoving = visible && !frozen() && (current?.animated == true || next?.animated == true)
+        val kenBurns = settings.wallpaperKenBurns.value && visible && !frozen() &&
+            (current is PhotoLayer || current is VideoLayer || next is PhotoLayer || next is VideoLayer)
+        val sceneMoving = visible && !frozen() && (current?.animated == true || next?.animated == true || kenBurns)
         // Scenes run at the chosen frame rate; fades and zooms always run smoothly.
         val minGap = if (fading || zooming) 0L else (1000L / settings.wallpaperFps.value.coerceIn(10, 60)) - 3
         if (now - lastFrame < minGap && sceneMoving) {
@@ -359,9 +457,30 @@ class WallpaperPlayer(private val context: Context, private val isPreview: Boole
         // With several pages the picture is drawn a little larger so it can drift between them.
         val drift = if (pan.isNaN()) 0f else pan.coerceIn(-1f, 1f)
         val zoom = zoomAnim.coerceAtLeast(1f) * (1f + drawer * 0.06f) * (if (pan.isNaN()) 1f else 1.06f)
+        // Ken Burns: a slow loop of zoom and drift. Tilt: a small shift against the phone's tilt.
+        var mz = 1f
+        var mx = 0f
+        var my = 0f
+        if (settings.wallpaperKenBurns.value) {
+            val t = (now - t0) / 1000f * settings.wallpaperKenBurnsSpeed.value.coerceIn(0.25f, 3f)
+            val tau = (2 * Math.PI).toFloat()
+            mz *= 1.1f + 0.04f * kotlin.math.sin(t * tau / 47f)
+            mx += 0.026f * kotlin.math.sin(t * tau / 61f)
+            my += 0.018f * kotlin.math.cos(t * tau / 53f)
+        }
+        if (settings.wallpaperTilt.value) {
+            val amt = settings.wallpaperTiltAmount.value.coerceIn(0.25f, 2f)
+            mz *= 1f + 0.045f * amt
+            mx += tiltX * 0.02f * amt
+            my += tiltY * 0.02f * amt
+        }
+        val room = 0.5f - 0.5f / mz
         val frame = FrameInfo(
             core.width, core.height, ((now - t0) / 1000f) % 3600f, zoom, settings.wallpaperDim.value.coerceIn(0f, 0.8f),
             fold = foldBlur, hinge = foldHinge, side = foldSide, axisY = foldAxisY, pan = drift * 0.024f,
+            motionZoom = mz, motionX = mx.coerceIn(-room, room), motionY = my.coerceIn(-room, room),
+            ambientDim = ambientDim,
+            tint = floatArrayOf(1f + 0.02f * ambientWarm, 1f - 0.04f * ambientWarm, 1f - 0.16f * ambientWarm),
         )
 
         android.opengl.GLES20.glClearColor(0f, 0f, 0f, 1f)
