@@ -79,6 +79,8 @@ fun WallpaperSettings(s: LauncherSettings) {
     val showing = if (items.isEmpty()) -1 else index.mod(items.size)
 
     var libraryOpen by remember { mutableStateOf(false) }
+    var addingSource by remember { mutableStateOf(false) }
+    var addingScene by remember { mutableStateOf(false) }
     val pickPhotos = rememberMediaPicker(images = true, videos = false, multiple = true) { uris ->
         WallpaperPlaylist.addMedia(s, uris, video = { false })
     }
@@ -86,6 +88,7 @@ fun WallpaperSettings(s: LauncherSettings) {
         WallpaperPlaylist.addMedia(s, uris, video = { true })
     }
     if (libraryOpen) WallpaperLibrary(s, onClose = { libraryOpen = false })
+    if (addingSource) SourceAdder(s, onDone = { addingSource = false })
 
     val mode by s.wallpaperMode.state.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -101,19 +104,39 @@ fun WallpaperSettings(s: LauncherSettings) {
     }
     if (mode == "OFF") return
 
-    // ---- Playlist ----
+    // ---- Now showing, and the playlist ----
+    NowShowingCard(s, items.getOrNull(showing), items.size, onLibrary = { libraryOpen = true })
     PlaylistSummary(items, showing, onOpen = { libraryOpen = true })
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        FilledTonalButton(onClick = { libraryOpen = true }) { Text(if (items.isEmpty()) "Open library" else "Manage all ${items.size}") }
-        OutlinedButton(onClick = pickPhotos) { Text("+ Photos") }
-        OutlinedButton(onClick = pickVideo) { Text("+ Videos") }
-        if (items.size > 1) OutlinedButton(onClick = { WallpaperPlaylist.advance(s, "settings") }) { Text("Next now") }
+    AddWallpaperRow(onPhotos = pickPhotos, onVideos = pickVideo, onScene = { addingScene = true }, onSource = { addingSource = true })
+    if (addingScene) {
+        SceneAdder(startOpen = true, onCancel = { addingScene = false }) { scene, palette ->
+            WallpaperPlaylist.add(s, listOf(WallpaperItem(0, WallpaperKind.SCENE, scene = scene, palette = palette)), showFirst = true)
+            addingScene = false
+        }
     }
     Text(
-        "Tip: share photos or videos to Homeslice from Google Photos (or any app) to add them here.",
+        "Tip: share photos or videos to Homeslice from Google Photos (or any app) to add them here. Tap the preview to edit its look and framing.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+
+    // ---- Look ----
+    Label2("Look")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Shared look", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Effects and adjustments for every wallpaper without its own look",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        OutlinedButton(onClick = { WallpaperStudio.open(s, null) }) { Text("Edit") }
+    }
+
+    // ---- Motion and light ----
+    Label2("Motion and light")
+    WallpaperMotionSettings(s)
 
     // ---- Changing ----
     Label2("Change wallpaper")

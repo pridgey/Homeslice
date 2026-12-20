@@ -109,7 +109,19 @@ object WallpaperTone {
                 if (s.wallpaperMode.value == "OFF") return@runCatching systemTone(context)
                 val items = WallpaperPlaylist.parse(s.wallpaperItems.value)
                 val item = items.getOrNull(s.wallpaperIndex.value.mod(items.size.coerceAtLeast(1))) ?: WallpaperPlaylist.DEFAULT
-                val dim = s.wallpaperDim.value
+                // Measure the wallpaper as it's shown: with its look's colours and dim.
+                val look = item.look ?: com.pridgey.homeslice.wallpaper.Look.parse(s.wallpaperLook.value)
+                val dim = look.dim ?: s.wallpaperDim.value
+                val accent = runCatching { context.getColor(android.R.color.system_accent1_300) }.getOrDefault(0xFFFFB74D.toInt())
+                fun styled(b: android.graphics.Bitmap): android.graphics.Bitmap {
+                    if (look.colourOnly() == com.pridgey.homeslice.wallpaper.Look()) return b
+                    val soft = if (b.config == android.graphics.Bitmap.Config.HARDWARE) b.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else b
+                    val out = android.graphics.Bitmap.createBitmap(soft.width, soft.height, android.graphics.Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(out).drawBitmap(soft, 0f, 0f, android.graphics.Paint().apply {
+                        colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(com.pridgey.homeslice.wallpaper.ColourFx.matrix(look, accent)))
+                    })
+                    return out
+                }
                 val r = when (item.kind) {
                     WallpaperKind.SCENE -> {
                         val colors = if (item.palette == Palette.SYSTEM) {
@@ -121,7 +133,8 @@ object WallpaperTone {
                         } else item.palette.colors
                         Reading(colors.map { luma(it) }.average().toFloat(), Color(colors[1]), Color(colors[1]), 0.15f)
                     }
-                    else -> item.uri?.let { MediaThumbs.load(context, Uri.parse(it), 128) }?.let { measure(it.asAndroidBitmap()) }
+                    else -> com.pridgey.homeslice.wallpaper.WallpaperSources.displayUri(context, item)
+                        ?.let { MediaThumbs.load(context, Uri.parse(it), 128) }?.let { measure(styled(it.asAndroidBitmap())) }
                         ?: Reading(0.3f, Color.White, null, 0.3f)
                 }
                 // Dimming calms a picture down as well as darkening it.

@@ -136,6 +136,13 @@ class LauncherSettings(context: Context) {
     val homeStyleNarrow = string("home_style_narrow", "GRID")
     /** Order of favourite apps in the list and tile styles (JSON array of app keys). */
     /** Each home's pages: names and schedules (JSON), and where Home goes (SMART | FIRST | STAY). */
+    /** The shared wallpaper look (JSON), used by items without their own. */
+    val wallpaperLook = string("wallpaper_look", "")
+    val wallpaperKenBurns = bool("wallpaper_ken_burns", false)
+    val wallpaperKenBurnsSpeed = float("wallpaper_ken_burns_speed", 1f)
+    val wallpaperTilt = bool("wallpaper_tilt", false)
+    val wallpaperTiltAmount = float("wallpaper_tilt_amount", 1f)
+    val wallpaperAmbient = bool("wallpaper_ambient", false)
     val pagesWide = string("pages_wide", "[]")
     val pagesNarrow = string("pages_narrow", "[]")
     val pageHome = string("page_home", "SMART")

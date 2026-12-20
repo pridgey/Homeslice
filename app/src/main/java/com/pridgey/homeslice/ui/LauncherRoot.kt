@@ -346,6 +346,8 @@ fun LauncherRoot(
         app.settings.wallpaperItems.state.collectAsStateWithLifecycle().value,
         app.settings.wallpaperIndex.state.collectAsStateWithLifecycle().value,
         app.settings.wallpaperDim.state.collectAsStateWithLifecycle().value,
+        app.settings.wallpaperLook.state.collectAsStateWithLifecycle().value,
+        com.pridgey.homeslice.wallpaper.WallpaperSources.updated.collectAsStateWithLifecycle().value,
     )
     LaunchedEffect(toneKeys) { WallpaperTone.refresh(context, app.settings) }
     DisposableEffect(Unit) {
@@ -497,7 +499,11 @@ fun LauncherRoot(
         ) {
             val wallpaperMode by app.settings.wallpaperMode.state.collectAsStateWithLifecycle()
             if (wallpaperMode != "OFF") LauncherWallpaperSurface()
-            HomeScrimLayer()
+            // While the Wallpaper Studio is open, the home steps aside so the wallpaper is all you see.
+            val studio by WallpaperStudio.target.collectAsStateWithLifecycle()
+            val homeAlpha by androidx.compose.animation.core.animateFloatAsState(if (studio != null) 0f else 1f, tween(220), label = "studio-home")
+            LaunchedEffect(studio) { if (studio != null) settingsStart = SettingsPage.WALLPAPER }
+            if (homeAlpha > 0.01f) HomeScrimLayer(Modifier.graphicsLayer { alpha = homeAlpha })
             val unfoldStyle by app.settings.unfoldAnimation.state.collectAsStateWithLifecycle()
             TrackHinge(enabled = unfoldStyle == "DUO")
             // The inset box excludes the keyboard on purpose: the keyboard sliding in shouldn't
@@ -505,6 +511,7 @@ fun LauncherRoot(
             Box(
                 Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = homeAlpha }
                     .foldBlur()
                     .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                     .onGloballyPositioned { coords ->
@@ -635,7 +642,7 @@ fun LauncherRoot(
             }
 
             AnimatedVisibility(
-                visible = settingsOpen,
+                visible = settingsOpen && studio == null,
                 enter = slideInVertically(tween(280)) { it / 10 } + fadeIn(tween(220)),
                 exit = slideOutVertically(tween(220)) { it / 10 } + fadeOut(tween(180)),
             ) {
@@ -704,6 +711,8 @@ fun LauncherRoot(
                     onExportLog = onExportLog,
                 )
             }
+
+            WallpaperStudioHost(onClosed = {})
         }
     }
 }

@@ -98,6 +98,12 @@ fun WallpaperLibrary(s: LauncherSettings, onClose: () -> Unit) {
                         Text("${selected.size} selected", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                         if (selected.size == 1) {
                             IconButton(onClick = { WallpaperPlaylist.showNow(s, selected.first()); selected.clear() }) { Icon(Icons.Filled.PlayArrow, "Show now") }
+                            TextButton(onClick = {
+                                val id = selected.first()
+                                selected.clear()
+                                onClose()
+                                WallpaperStudio.open(s, id)
+                            }) { Text("Edit") }
                         }
                         IconButton(onClick = { WallpaperPlaylist.move(s, selected.toSet(), toStart = true); selected.clear() }) { Icon(Icons.Filled.KeyboardArrowUp, "Move to start") }
                         IconButton(onClick = { WallpaperPlaylist.move(s, selected.toSet(), toStart = false); selected.clear() }) { Icon(Icons.Filled.KeyboardArrowDown, "Move to end") }
@@ -132,7 +138,7 @@ fun WallpaperLibrary(s: LauncherSettings, onClose: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All ${items.size}") })
-                    listOf(WallpaperKind.PHOTO to "Photos", WallpaperKind.VIDEO to "Videos", WallpaperKind.SCENE to "Scenes").forEach { (kind, label) ->
+                    listOf(WallpaperKind.PHOTO to "Photos", WallpaperKind.VIDEO to "Videos", WallpaperKind.SCENE to "Scenes", WallpaperKind.SOURCE to "Sources").forEach { (kind, label) ->
                         val n = counts[kind] ?: 0
                         if (n > 0) FilterChip(selected = filter == kind, onClick = { filter = kind }, label = { Text("$label $n") })
                     }
@@ -226,9 +232,11 @@ fun WallpaperLibrary(s: LauncherSettings, onClose: () -> Unit) {
 @Composable
 fun LibraryThumb(item: WallpaperItem, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var tried by remember(item.uri) { mutableStateOf(false) }
-    val thumb by produceState(item.uri?.let { MediaThumbs.cached(Uri.parse(it)) }, item.uri) {
-        if (value == null) value = item.uri?.let { MediaThumbs.load(context, Uri.parse(it), 256) }
+    val sourceTick by com.pridgey.homeslice.wallpaper.WallpaperSources.updated.collectAsStateWithLifecycle()
+    val shown = remember(item, sourceTick) { com.pridgey.homeslice.wallpaper.WallpaperSources.displayUri(context, item) }
+    var tried by remember(shown) { mutableStateOf(false) }
+    val thumb by produceState(shown?.let { MediaThumbs.cached(Uri.parse(it)) }, shown) {
+        if (value == null) value = shown?.let { MediaThumbs.load(context, Uri.parse(it), 256) }
         tried = true
     }
     Box(modifier.background(swatch(item))) {
@@ -239,6 +247,13 @@ fun LibraryThumb(item: WallpaperItem, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center),
+            )
+        } else if (item.kind == WallpaperKind.SOURCE && thumb == null) {
+            Text(
+                item.source?.label ?: "Source",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center).padding(6.dp),
             )
         } else if (item.uri != null && thumb == null && tried) {
             Text("Can't read", style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.align(Alignment.Center))
