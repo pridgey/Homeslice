@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -299,7 +301,8 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
             leadingIcon = { Icon(if (pinned) Icons.Filled.Close else Icons.Filled.Home, contentDescription = null) },
             onClick = {
                 onDismiss()
-                if (pinned) app.home.removeApp(entry.key, profile) else app.home.addApp(entry.key, app.home.addTargets(profile))
+                if (pinned) Undo.home(app, "Removed ${entry.label} from home") { app.home.removeApp(entry.key, profile) }
+                else app.home.addApp(entry.key, app.home.addTargets(profile))
             },
         )
         DropdownMenuItem(
@@ -307,7 +310,18 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
             leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
             onClick = {
                 onDismiss()
-                if (hidden) app.settings.unhide(entry.key) else app.settings.hide(entry.key)
+                if (hidden) app.settings.unhide(entry.key) else {
+                    app.settings.hide(entry.key)
+                    Undo.offer("Hid ${entry.label}") { app.settings.unhide(entry.key) }
+                }
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("Rename") },
+            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+            onClick = {
+                onDismiss()
+                RenameRequest.entry.value = entry
             },
         )
         DropdownMenuItem(
@@ -327,4 +341,48 @@ fun AppMenu(entry: AppEntry, expanded: Boolean, onDismiss: () -> Unit, source: L
             },
         )
     }
+}
+
+
+/** Asks for a new name for an app; shown by the launcher root so it outlives the menu. */
+object RenameRequest {
+    val entry = kotlinx.coroutines.flow.MutableStateFlow<AppEntry?>(null)
+}
+
+@Composable
+fun RenameDialogHost() {
+    val entry by RenameRequest.entry.collectAsStateWithLifecycle()
+    val e = entry ?: return
+    val app = LocalActions.current.app
+    val original = remember(e) { app.apps.originalLabel(e) }
+    var name by remember(e) { mutableStateOf(e.label) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { RenameRequest.entry.value = null },
+        title = { Text("Rename") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(40) },
+                singleLine = true,
+                placeholder = { Text(original) },
+                supportingText = { if (name.trim() != original) Text("Its own name is $original") },
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                app.apps.rename(e, name)
+                RenameRequest.entry.value = null
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            if (e.label != original) {
+                androidx.compose.material3.TextButton(onClick = {
+                    app.apps.rename(e, null)
+                    RenameRequest.entry.value = null
+                }) { Text("Use its own name") }
+            } else {
+                androidx.compose.material3.TextButton(onClick = { RenameRequest.entry.value = null }) { Text("Cancel") }
+            }
+        },
+    )
 }

@@ -480,9 +480,18 @@ private fun FrameTab(look: Look, shape: Shape, change: ((Look) -> Look) -> Unit)
         CompactSlider("Zoom", f.zoom, 1f..4f, { "${(it * 100).roundToInt()}%" }) { v ->
             change { it.withFrame(shape, f.copy(zoom = v, x = if (v <= 1.001f) 0f else f.x, y = if (v <= 1.001f) 0f else f.y)) }
         }
-        Row(Modifier.padding(horizontal = 8.dp)) {
+        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { change { it.withFrame(shape, f.copy(x = 0f, y = 0f)) } }) { Text("Centre") }
             TextButton(onClick = { change { it.withFrame(shape, Frame()) } }) { Text("Fill screen") }
+            Spacer(Modifier.weight(1f))
+            // Which screens have a framing of their own (fold or turn the phone to edit the others).
+            val framed = Shape.entries.filter { sh -> look.frames[sh]?.let { it != Frame() } == true }
+            Text(
+                if (framed.isEmpty()) "Not framed yet" else "Framed: " + framed.joinToString(" · ") { sh -> sh.label.removeSuffix(" screen") + " ✓" },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 12.dp),
+            )
         }
     }
 }

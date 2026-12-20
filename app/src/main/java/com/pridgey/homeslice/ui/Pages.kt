@@ -278,7 +278,11 @@ fun PageMenu(
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text("Remove page", color = MaterialTheme.colorScheme.error) },
-                onClick = { onDismiss(); store.removePage(profile, page); onGoTo((page - 1).coerceAtLeast(0)) },
+                onClick = {
+                    onDismiss()
+                    Undo.home(actions.app, "Removed page ${page + 1}") { store.removePage(profile, page) }
+                    onGoTo((page - 1).coerceAtLeast(0))
+                },
             )
         }
     }

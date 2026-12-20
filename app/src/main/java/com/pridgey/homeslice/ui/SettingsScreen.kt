@@ -180,7 +180,10 @@ fun SettingsScreen(
                                 HiddenApps(s, apps, generation)
                             }
                         }
-                        SettingsPage.GESTURES -> Group(null) { GestureSettings(s) }
+                        SettingsPage.GESTURES -> {
+                            Group(null) { GestureSettings(s) }
+                            Group("Home screen gestures") { HomeGestureSettings(s) }
+                        }
                         SettingsPage.ADVANCED -> AdvancedPage(onOpenDebug)
                     }
                 }
@@ -431,6 +434,43 @@ private fun AdvancedPage(onOpenDebug: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+    var backupMsg by remember { mutableStateOf<String?>(null) }
+    var pendingRestore by remember { mutableStateOf<android.net.Uri?>(null) }
+    val save = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) backupMsg = runCatching { com.pridgey.homeslice.backup.Backup.export(context, uri); "Saved." }.getOrElse { "Couldn't save: ${it.message}" }
+    }
+    val open = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> pendingRestore = uri }
+    Group("Backup") {
+        Hint("Save your settings, both homes and their pages, widgets' places, the wallpaper playlist and looks, and renamed apps to one file. Restore it after a reset or on a new phone (photos and videos themselves aren't in the file).")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = {
+                val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                save.launch("homeslice-$day.json")
+            }) { Text("Save backup") }
+            OutlinedButton(onClick = { open.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Restore") }
+        }
+        backupMsg?.let { Hint(it) }
+    }
+    pendingRestore?.let { uri ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("Restore this backup?") },
+            text = { Text("Your current settings and homes are replaced, and Homeslice restarts. Widgets from other apps may need adding again.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    pendingRestore = null
+                    runCatching { com.pridgey.homeslice.backup.Backup.import(context, uri) }
+                        .onSuccess { com.pridgey.homeslice.backup.Backup.restart(context) }
+                        .onFailure { backupMsg = it.message ?: "Couldn't restore that file." }
+                }) { Text("Restore") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } },
+        )
     }
     Group("Troubleshooting") {
         Hint("Window tracking, launches and gestures are logged here; save or share the log when something misbehaves.")

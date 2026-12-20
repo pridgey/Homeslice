@@ -1,5 +1,18 @@
 package com.pridgey.homeslice.ui
 
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -97,10 +110,25 @@ fun AppDrawer(
         filterApps(visible, query)
     }
     val close by rememberUpdatedState(onClose)
+    // App shortcuts ("New incognito tab", "Scan a document"…), gathered the first time you search.
+    val searching = query.isNotBlank()
+    val shortcutIndex by produceState(emptyList<Pair<AppEntry, android.content.pm.ShortcutInfo>>(), apps, searching) {
+        if (!searching || value.isNotEmpty()) return@produceState
+        value = withContext(Dispatchers.IO) {
+            apps.filter { it.key !in hidden }.flatMap { a -> runCatching { actions.app.apps.shortcuts(a) }.getOrDefault(emptyList()).map { a to it } }
+        }
+    }
+    val shortcutHits = remember(shortcutIndex, query) {
+        val q = fold(query.trim())
+        if (q.length < 2) emptyList() else shortcutIndex.filter { (_, sc) ->
+            fold(sc.shortLabel?.toString().orEmpty()).contains(q) || fold(sc.longLabel?.toString().orEmpty()).contains(q)
+        }.take(6)
+    }
     val freeArea = LocalFreeArea.current
     val view = LocalView.current
     val pairFirst = actions.pairFirst
     val focus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(focusSearchToken) {
         if (focusSearchToken == 0) return@LaunchedEffect
         // The sheet is only placed once it starts moving; give it a couple of frames first.
@@ -177,7 +205,7 @@ fun AppDrawer(
                 Box(Modifier.height(8.dp))
             }
 
-            if (results.isEmpty()) {
+            if (results.isEmpty() && shortcutHits.isEmpty()) {
                 Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         "No apps match \u201c${query.trim()}\u201d",
@@ -198,10 +226,21 @@ fun AppDrawer(
                         actions.app.apps.usage.top(byKey.keys, perRow).mapNotNull(byKey::get)
                     }
                 }
+                val showStrip = query.isBlank() && results.size > 24
+                // Where each letter starts in the grid (after the frequent row and its headings).
+                val letterIndex = remember(results, frequent) {
+                    val offset = if (frequent.size >= 3) frequent.size + 2 else 0
+                    val map = LinkedHashMap<Char, Int>()
+                    results.forEachIndexed { i, a ->
+                        val c = a.label.firstOrNull()?.uppercaseChar()?.takeIf { it.isLetter() } ?: '#'
+                        if (c !in map) map[c] = i + offset
+                    }
+                    map
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(92.dp),
                     state = gridState,
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = if (showStrip) 30.dp else 12.dp, top = 4.dp, bottom = 24.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (frequent.size >= 3) {
@@ -232,11 +271,28 @@ fun AppDrawer(
                             modifier = Modifier.animateItem(),
                         )
                     }
+                    if (shortcutHits.isNotEmpty()) {
+                        item(key = "h-shortcuts", span = { GridItemSpan(maxLineSpan) }) { DrawerHeading("Shortcuts") }
+                        items(shortcutHits.size, key = { "sc:" + shortcutHits[it].first.key + shortcutHits[it].second.id }, span = { GridItemSpan(maxLineSpan) }) { i ->
+                            val (entry, sc) = shortcutHits[i]
+                            ShortcutRow(entry, sc) {
+                                actions.app.apps.startShortcut(sc)
+                                close()
+                            }
+                        }
+                    }
                     if (webOn && query.isNotBlank()) {
                         item(key = "web", span = { GridItemSpan(maxLineSpan) }) {
                             WebFallback(query, webEngine) { close() }
                         }
                     }
+                }
+                if (showStrip) {
+                    DrawerLetterStrip(
+                        letters = letterIndex.keys.toList(),
+                        onLetter = { c -> letterIndex[c]?.let { idx -> scope.launch { runCatching { gridState.scrollToItem(idx) } } } },
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(0.86f).width(28.dp),
+                    )
                 }
                 }
             }
@@ -325,5 +381,78 @@ private fun FallbackRow(text: String, onClick: () -> Unit) {
         Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(14.dp))
         Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+}
+
+
+/** One app shortcut in search results: its icon, its name, and which app it's from. */
+@Composable
+private fun ShortcutRow(entry: AppEntry, shortcut: android.content.pm.ShortcutInfo, onClick: () -> Unit) {
+    val app = LocalActions.current.app
+    val icon by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, shortcut.id) {
+        value = withContext(Dispatchers.IO) { app.apps.shortcutIcon(shortcut)?.asImageBitmap() }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+            icon?.let { androidx.compose.foundation.Image(it, contentDescription = null, modifier = Modifier.size(28.dp)) }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(shortcut.shortLabel?.toString() ?: shortcut.id, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            Text(entry.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+/** A–Z down the drawer's edge: touch or slide to jump, with a tick per letter. */
+@Composable
+private fun DrawerLetterStrip(letters: List<Char>, onLetter: (Char) -> Unit, modifier: Modifier) {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var height by remember { mutableStateOf(1) }
+    var current by remember { mutableStateOf<Char?>(null) }
+    fun at(y: Float) {
+        if (letters.isEmpty()) return
+        val c = letters[((y / height) * letters.size).toInt().coerceIn(0, letters.lastIndex)]
+        if (c != current) {
+            current = c
+            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            onLetter(c)
+        }
+    }
+    Box(
+        modifier
+            .onSizeChanged { height = it.height.coerceAtLeast(1) }
+            .pointerInput(letters) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    at(down.position.y)
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        ch.consume()
+                        at(ch.position.y)
+                    }
+                    current = null
+                }
+            },
+    ) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
+            letters.forEach { c ->
+                Text(
+                    c.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (c == current) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium,
+                    color = if (c == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }

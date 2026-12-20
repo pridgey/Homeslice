@@ -433,6 +433,12 @@ class HomeLayoutStore(context: Context, private val settings: LauncherSettings) 
         EventLog.log(Tag.LAYOUT, "home: $what")
     }
 
+    /** Puts back a snapshot of [layouts] (for undo). */
+    fun restore(snapshot: Map<HomeProfile, List<HomeItem>>) {
+        commit(snapshot)
+        EventLog.log(Tag.LAYOUT, "home: restored (undo)")
+    }
+
     private fun replace(profile: HomeProfile, change: (List<HomeItem>) -> List<HomeItem>) {
         val next = _layouts.value.toMutableMap()
         next[profile] = change(next[profile].orEmpty())

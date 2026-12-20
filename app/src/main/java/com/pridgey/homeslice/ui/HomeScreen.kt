@@ -97,6 +97,7 @@ fun HomeScreen(
     val settings = LocalActions.current.app.settings
     val haptics = LocalHapticFeedback.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val homeContext = androidx.compose.ui.platform.LocalContext.current
     val searchBar by settings.searchBar.state.collectAsStateWithLifecycle()
     val locked by settings.lockLayout.state.collectAsStateWithLifecycle()
     val iconScale by settings.iconScale.state.collectAsStateWithLifecycle()
@@ -128,6 +129,12 @@ fun HomeScreen(
                 detectTapGestures(
                     // Tapping empty space lets go of the search bar (and closes the keyboard).
                     onTap = { focusManager.clearFocus(force = true) },
+                    onDoubleTap = {
+                        if (!editMode) {
+                            val action = settings.homeDoubleTap.value
+                            if (action != "NONE") HomeGestures.run(homeContext, action) { callbacks.onSearch() }
+                        }
+                    },
                     onLongPress = {
                         if (!editMode) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -422,7 +429,7 @@ private fun GridPages(
             if (editMode && realCount > 1 && pager.currentPage < realCount) {
                 androidx.compose.material3.TextButton(onClick = {
                     val p = pager.currentPage
-                    store.removePage(profile, p)
+                    Undo.home(actions.app, "Removed page ${p + 1}") { store.removePage(profile, p) }
                     scope.launch { runCatching { pager.animateScrollToPage((p - 1).coerceAtLeast(0)) } }
                 }) { Text("Remove page ${pager.currentPage + 1}", color = textColor) }
             }

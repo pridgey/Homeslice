@@ -68,6 +68,21 @@ class AppRepository(
 
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
     val apps: StateFlow<List<AppEntry>> = _apps
+    /** Names you've given apps, by key. */
+    private val labels = context.getSharedPreferences("labels", android.content.Context.MODE_PRIVATE)
+
+    /** The app's own name (before any rename). */
+    fun originalLabel(entry: AppEntry): String = infos[entry.key]?.label?.toString() ?: entry.label
+
+    /** Gives an app a name of your own (blank goes back to its own name). */
+    fun rename(entry: AppEntry, name: String?) {
+        val clean = name?.trim()?.takeIf { it.isNotEmpty() && it != originalLabel(entry) }
+        labels.edit().apply { if (clean == null) remove(entry.key) else putString(entry.key, clean) }.apply()
+        val label = clean ?: originalLabel(entry)
+        _apps.value = _apps.value.map { if (it.key == entry.key) it.copy(label = label) else it }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+        EventLog.log(Tag.APPS, "renamed ${entry.key} to ${clean ?: "(own name)"}")
+    }
 
     @Volatile
     private var infos: Map<String, LauncherActivityInfo> = emptyMap()
@@ -148,7 +163,7 @@ class AppRepository(
                 newInfos[key] = info
                 entries += AppEntry(
                     key = key,
-                    label = info.label.toString(),
+                    label = labels.getString(key, null) ?: info.label.toString(),
                     component = info.componentName,
                     user = user,
                     isWorkProfile = user != primary,

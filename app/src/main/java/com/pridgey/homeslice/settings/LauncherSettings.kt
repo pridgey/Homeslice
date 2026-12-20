@@ -146,6 +146,9 @@ class LauncherSettings(context: Context) {
     val pagesWide = string("pages_wide", "[]")
     val pagesNarrow = string("pages_narrow", "[]")
     val pageHome = string("page_home", "SMART")
+    /** Gestures on empty home space. */
+    val homeSwipeDown = string("home_swipe_down", "NOTIFICATIONS") // NOTIFICATIONS | QUICK_SETTINGS | SEARCH | NONE
+    val homeDoubleTap = string("home_double_tap", "LOCK") // LOCK | SEARCH | NONE
     val pageParallax = bool("page_parallax", true)
     val favOrderWide = string("fav_order_wide", "[]")
     val favOrderNarrow = string("fav_order_narrow", "[]")

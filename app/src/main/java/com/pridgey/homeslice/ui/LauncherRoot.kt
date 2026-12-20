@@ -386,7 +386,16 @@ fun LauncherRoot(
 
     fun removeItem(item: HomeItem) {
         if (customizing?.first == item.id) customizing = null
-        releaseWidgets(app.home.removeFrom(shownProfile.value, item.id))
+        // Widgets are only let go once the undo has expired, so Undo brings them back working.
+        var gone = emptyList<HomeItem>()
+        val what = when (item.type) {
+            com.pridgey.homeslice.home.ItemType.APP -> apps.firstOrNull { it.key == item.appKey }?.label ?: "App"
+            com.pridgey.homeslice.home.ItemType.STACK -> "Widget stack"
+            else -> "Widget"
+        }
+        Undo.home(app, "Removed $what", onFinal = { releaseWidgets(gone) }) {
+            gone = app.home.removeFrom(shownProfile.value, item.id)
+        }
     }
 
     /** Works out a widget's starting size in cells from its declared size and today's cells. */
@@ -458,8 +467,10 @@ fun LauncherRoot(
             val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
             tracker.addPosition(down.uptimeMillis, down.position)
             var dragging = false
+            var pulled = false
             var dx = 0f
             var dy = 0f
+            val pullPx = 64.dp.toPx()
             while (true) {
                 val event = awaitPointerEvent()
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -472,8 +483,19 @@ fun LauncherRoot(
                     dx += change.position.x - change.previousPosition.x
                     dy += step
                     if (kotlin.math.abs(dy) < viewConfiguration.touchSlop && kotlin.math.abs(dx) < viewConfiguration.touchSlop) continue
-                    // Sideways is for pages; down from rest isn't ours.
-                    if (kotlin.math.abs(dx) > kotlin.math.abs(dy) || (dy > 0 && drawer == 0f)) break
+                    // Sideways is for pages.
+                    if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) break
+                    // Down from rest: the swipe-down gesture (notifications by default), once far enough.
+                    if (dy > 0 && drawer == 0f) {
+                        val action = app.settings.homeSwipeDown.value
+                        if (action == "NONE") break
+                        change.consume()
+                        if (!pulled && dy > pullPx) {
+                            pulled = true
+                            HomeGestures.run(context, action) { openDrawer(focusSearch = true) }
+                        }
+                        continue
+                    }
                     dragging = true
                 }
                 change.consume()
@@ -713,6 +735,8 @@ fun LauncherRoot(
             }
 
             WallpaperStudioHost(onClosed = {})
+            UndoHost()
+            RenameDialogHost()
         }
     }
 }

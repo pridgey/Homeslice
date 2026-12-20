@@ -533,6 +533,7 @@ private fun FavoritesList(
 ) {
     val s = LocalActions.current.app.settings
     val home = LocalActions.current.app.home
+    val launcherApp = LocalActions.current.app
     val open = rememberOpener()
     val view = LocalView.current
     val byId = remember(items) { items.associateBy { "w:${it.id}" } }
@@ -607,7 +608,7 @@ private fun FavoritesList(
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, -1) })
                         if (index < favorites.lastIndex) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; Favorites.move(s, profile, favorites, key, 1) })
-                        DropdownMenuItem(text = { Text("Remove from list") }, onClick = { menu = false; home.removeApp(key, profile) })
+                        DropdownMenuItem(text = { Text("Remove from list") }, onClick = { menu = false; Undo.home(launcherApp, "Removed ${entry.label}") { home.removeApp(key, profile) } })
                         DropdownMenuItem(text = { Text("Add widget") }, onClick = { menu = false; onAddWidget() })
                         HorizontalDivider()
                         idForKey(key, items)?.let { id -> MoveToPageItems(profile, id, page, onDone = { menu = false }) }
@@ -1016,6 +1017,7 @@ private fun Tile(
 ) {
     val s = LocalActions.current.app.settings
     val home = LocalActions.current.app.home
+    val launcherApp = LocalActions.current.app
     val open = rememberOpener()
     val view = LocalView.current
     var menu by remember { mutableStateOf(false) }
@@ -1091,7 +1093,7 @@ private fun Tile(
             val i = favorites.indexOf(entry.key)
             if (i > 0) DropdownMenuItem(text = { Text("Move earlier") }, onClick = { menu = false; Favorites.move(s, profile, favorites, entry.key, -1) })
             if (i < favorites.lastIndex) DropdownMenuItem(text = { Text("Move later") }, onClick = { menu = false; Favorites.move(s, profile, favorites, entry.key, 1) })
-            DropdownMenuItem(text = { Text("Unpin") }, onClick = { menu = false; home.removeApp(entry.key, profile) })
+            DropdownMenuItem(text = { Text("Unpin") }, onClick = { menu = false; Undo.home(launcherApp, "Unpinned ${entry.label}") { home.removeApp(entry.key, profile) } })
             HorizontalDivider()
             DropdownMenuItem(text = { Text("More options") }, onClick = { menu = false; more = true })
         }
