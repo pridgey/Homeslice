@@ -98,6 +98,12 @@ fun WallpaperLibrary(s: LauncherSettings, onClose: () -> Unit) {
                         Text("${selected.size} selected", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                         if (selected.size == 1) {
                             IconButton(onClick = { WallpaperPlaylist.showNow(s, selected.first()); selected.clear() }) { Icon(Icons.Filled.PlayArrow, "Show now") }
+                            TextButton(onClick = {
+                                val id = selected.first()
+                                selected.clear()
+                                onClose()
+                                WallpaperStudio.open(s, id)
+                            }) { Text("Edit") }
                         }
                         IconButton(onClick = { WallpaperPlaylist.move(s, selected.toSet(), toStart = true); selected.clear() }) { Icon(Icons.Filled.KeyboardArrowUp, "Move to start") }
                         IconButton(onClick = { WallpaperPlaylist.move(s, selected.toSet(), toStart = false); selected.clear() }) { Icon(Icons.Filled.KeyboardArrowDown, "Move to end") }
@@ -132,7 +138,7 @@ fun WallpaperLibrary(s: LauncherSettings, onClose: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All ${items.size}") })
-                    listOf(WallpaperKind.PHOTO to "Photos", WallpaperKind.VIDEO to "Videos", WallpaperKind.SCENE to "Scenes").forEach { (kind, label) ->
+                    listOf(WallpaperKind.PHOTO to "Photos", WallpaperKind.VIDEO to "Videos", WallpaperKind.SCENE to "Scenes", WallpaperKind.SOURCE to "Sources").forEach { (kind, label) ->
                         val n = counts[kind] ?: 0
                         if (n > 0) FilterChip(selected = filter == kind, onClick = { filter = kind }, label = { Text("$label $n") })
                     }
