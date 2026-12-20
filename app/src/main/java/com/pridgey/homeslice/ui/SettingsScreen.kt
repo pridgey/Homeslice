@@ -329,7 +329,7 @@ private fun HomePage(s: LauncherSettings, onEditHome: () -> Unit, openList: () -
         Hint("List and Tiles show the apps you've added to that home. Edit mode always shows the grid.")
     }
     Group("Pages") {
-        Hint("Swipe sideways between pages on the Grid and List homes; they share the same pages. Add one from an item's long-press menu (Move to a new page), or by dragging something past the screen's edge in edit mode. In List home, long-press a page's name to rename it, give it hours, reorder or remove it.")
+        Hint("Grid and List share the same pages. To add one, long-press an item and choose Move to a new page.")
         Label("Home button opens")
         ChoiceRow(
             s.pageHome,
@@ -443,7 +443,7 @@ private fun AdvancedPage(onOpenDebug: () -> Unit) {
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri -> pendingRestore = uri }
     Group("Backup") {
-        Hint("Save your settings, both homes and their pages, widgets' places, the wallpaper playlist and looks, and renamed apps to one file. Restore it after a reset or on a new phone (photos and videos themselves aren't in the file).")
+        Hint("Everything you've set up, in one file: settings, both homes and their pages, wallpaper looks and renamed apps. Photos and videos themselves aren't included.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = {
                 val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())

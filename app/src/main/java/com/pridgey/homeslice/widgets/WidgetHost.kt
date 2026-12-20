@@ -61,6 +61,22 @@ class HomesliceWidgetView(context: Context) : AppWidgetHostView(context) {
         onLongPress?.invoke()
     }
 
+    /** A calm, on-brand placeholder instead of the system's grey "Problem loading widget". */
+    override fun getErrorView(): android.view.View {
+        val d = resources.displayMetrics.density
+        return android.widget.TextView(context).apply {
+            text = "Couldn't load this widget.\nLong-press to remove it or add it again."
+            gravity = android.view.Gravity.CENTER
+            setTextColor(0xE6FFFFFF.toInt())
+            textSize = 13f
+            setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 24 * d
+                setColor(0x66000000)
+            }
+        }
+    }
+
     /** Tell the widget its size in dp so it can pick the right layout. Only when it changes. */
     fun setSizeDp(widthDp: Float, heightDp: Float) {
         val size = SizeF(widthDp, heightDp)

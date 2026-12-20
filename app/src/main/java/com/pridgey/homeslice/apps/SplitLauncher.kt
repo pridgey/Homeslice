@@ -83,7 +83,7 @@ class SplitLauncher(private val context: Context, private val repo: AppRepositor
 
     private fun fail(message: String) {
         EventLog.log(Tag.LAUNCH, "pair failed: $message")
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        android.os.Handler(android.os.Looper.getMainLooper()).post { com.pridgey.homeslice.ui.Undo.notice(message) }
     }
 
     private fun WindowSnapshot.isApp(pkg: String) =

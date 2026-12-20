@@ -47,7 +47,7 @@ object HomeGestures {
     private fun global(context: Context, action: Int) {
         val service = OcclusionService.instance
         if (service == null) {
-            Toast.makeText(context, "Turn on Homeslice in Accessibility for this gesture", Toast.LENGTH_SHORT).show()
+            Undo.notice("Turn on Homeslice in Accessibility settings for this gesture")
             return
         }
         service.performGlobalAction(action)

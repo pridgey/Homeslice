@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -36,11 +37,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * makes the last one final.
  */
 object Undo {
-    class Entry(val message: String, val undo: () -> Unit, val onFinal: () -> Unit) {
+    class Entry(val message: String, val undo: () -> Unit, val onFinal: () -> Unit, val canUndo: Boolean = true) {
         val stamp = System.nanoTime()
     }
 
     val current = MutableStateFlow<Entry?>(null)
+
+    /** A plain message in the same bar, for when something couldn't happen. Safe from any thread. */
+    fun notice(message: String) {
+        current.value?.onFinal?.invoke()
+        current.value = Entry(message, {}, {}, canUndo = false)
+    }
 
     fun offer(message: String, onFinal: () -> Unit = {}, undo: () -> Unit) {
         current.value?.onFinal?.invoke()
@@ -104,8 +111,12 @@ fun UndoHost() {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).padding(vertical = 14.dp),
                     )
-                    TextButton(onClick = { Undo.undo(undoView) }) {
-                        Text("Undo", color = MaterialTheme.colorScheme.inversePrimary)
+                    if (e?.canUndo != false) {
+                        TextButton(onClick = { Undo.undo(undoView) }) {
+                            Text("Undo", color = MaterialTheme.colorScheme.inversePrimary)
+                        }
+                    } else {
+                        androidx.compose.foundation.layout.Spacer(Modifier.width(14.dp))
                     }
                 }
             }

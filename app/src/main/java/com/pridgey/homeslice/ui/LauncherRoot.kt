@@ -266,6 +266,9 @@ fun LauncherRoot(
             pickerOpen = false
             editMode = false
             customizing = null
+            // Home leaves any editor or dialog too, like every other screen.
+            WallpaperStudio.target.value = null
+            RenameRequest.entry.value = null
             closeDrawer()
         }
     }

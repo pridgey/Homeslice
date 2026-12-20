@@ -280,7 +280,17 @@ class AppRepository(
                 usage.record(entry.key)
                 LaunchOptions.checkOutcome(entry.packageName, freeArea)
             }
-            .onFailure { EventLog.log(Tag.ERR, "launch failed for ${entry.key}: $it") }
+            .onFailure {
+                EventLog.log(Tag.ERR, "launch failed for ${entry.key}: $it")
+                com.pridgey.homeslice.ui.Undo.notice(
+                    when {
+                        entry.isWorkProfile && runCatching { userManager.isQuietModeEnabled(entry.user) }.getOrDefault(false) ->
+                            "Work apps are paused. Turn them on to open ${entry.label}."
+                        it is android.content.ActivityNotFoundException -> "${entry.label} can't be opened. It may be disabled or updating."
+                        else -> "Couldn't open ${entry.label}"
+                    },
+                )
+            }
     }
 
     fun openAppInfo(entry: AppEntry) {
@@ -333,7 +343,10 @@ class AppRepository(
     fun startShortcut(shortcut: ShortcutInfo) {
         EventLog.log(Tag.LAUNCH, "shortcut ${shortcut.`package`}/${shortcut.id}")
         runCatching { launcherApps.startShortcut(shortcut, null, null) }
-            .onFailure { EventLog.log(Tag.ERR, "shortcut failed: $it") }
+            .onFailure {
+                EventLog.log(Tag.ERR, "shortcut failed: $it")
+                com.pridgey.homeslice.ui.Undo.notice("Couldn't open “${shortcut.shortLabel}”")
+            }
     }
 
     private fun serial(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
