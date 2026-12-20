@@ -56,7 +56,7 @@ object Motion {
 
     // Full-screen panels (settings, pickers, editors): a short rise on a spring, so opening and
     // closing feel the same everywhere and can be interrupted mid-way without a jump.
-    private val rise = spring(dampingRatio = 0.9f, stiffness = 520f, visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold)
+    private val rise = spring(dampingRatio = 0.9f, stiffness = 520f, visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1))
     private val fade = spring<Float>(dampingRatio = 1f, stiffness = 700f)
     val panelIn = androidx.compose.animation.slideInVertically(rise) { it / 14 } + androidx.compose.animation.fadeIn(fade)
     val panelOut = androidx.compose.animation.slideOutVertically(rise) { it / 14 } + androidx.compose.animation.fadeOut(fade)
