@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
  * it is (a source's caption: the photo's title, its photographer, "3 years ago today") and the
  * things you'd want to do with it.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NowShowingCard(s: LauncherSettings, item: WallpaperItem?, count: Int, onLibrary: () -> Unit) {
     val context = LocalContext.current
