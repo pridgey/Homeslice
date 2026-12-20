@@ -545,6 +545,8 @@ private fun FavoritesList(
     ) {
         if (look.clock) ListClock(look)
         val scope = rememberCoroutineScope()
+        TipOnce(Tips.LIST_PINCH, "Pinch the list to make it bigger or smaller")
+        TipOnce(Tips.LIST_PAGES, "Long-press a page name to rename it or give it a schedule", pages.size > 1)
         if (pages.size > 1) {
             var menuPage by remember { mutableStateOf<Int?>(null) }
             Box(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {

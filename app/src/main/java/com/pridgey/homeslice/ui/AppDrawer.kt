@@ -414,6 +414,7 @@ private fun ShortcutRow(entry: AppEntry, shortcut: android.content.pm.ShortcutIn
 /** A–Z down the drawer's edge: touch or slide to jump, with a tick per letter. */
 @Composable
 private fun DrawerLetterStrip(letters: List<Char>, onLetter: (Char) -> Unit, modifier: Modifier) {
+    TipOnce(Tips.DRAWER_LETTERS, "Slide along the letters on the side to jump through your apps")
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var height by remember { mutableStateOf(1) }
     var current by remember { mutableStateOf<Char?>(null) }

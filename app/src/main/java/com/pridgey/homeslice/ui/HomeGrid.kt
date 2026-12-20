@@ -196,11 +196,13 @@ fun HomeGrid(
             lastTarget[0] = t
         }
 
+        val gridView = androidx.compose.ui.platform.LocalView.current
         fun drop(item: HomeItem) {
             val d = drag ?: return
             val t = target(item, d)
             val ok = if (d.resize) store.resize(profile, item.id, t.w, t.h) else store.move(profile, item.id, t.x, t.y)
             if (!ok) EventLog.log(EventLog.Tag.LAYOUT, "home[$profile]: drop of ${item.id} at $t refused (occupied)")
+            if (ok) Feel.confirm(gridView) else Feel.reject(gridView)
             drag = null
         }
 

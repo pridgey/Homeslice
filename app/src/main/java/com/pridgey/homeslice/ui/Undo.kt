@@ -47,7 +47,8 @@ object Undo {
         current.value = Entry(message, undo, onFinal)
     }
 
-    fun undo() {
+    fun undo(view: android.view.View? = null) {
+        view?.let(Feel::confirm)
         val e = current.value ?: return
         current.value = null
         e.undo()
@@ -75,6 +76,7 @@ object Undo {
 @Composable
 fun UndoHost() {
     val entry by Undo.current.collectAsStateWithLifecycle()
+    val undoView = androidx.compose.ui.platform.LocalView.current
     LaunchedEffect(entry) {
         val e = entry ?: return@LaunchedEffect
         delay(5_000)
@@ -102,7 +104,7 @@ fun UndoHost() {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).padding(vertical = 14.dp),
                     )
-                    TextButton(onClick = { Undo.undo() }) {
+                    TextButton(onClick = { Undo.undo(undoView) }) {
                         Text("Undo", color = MaterialTheme.colorScheme.inversePrimary)
                     }
                 }

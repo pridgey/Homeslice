@@ -134,6 +134,7 @@ fun WallpaperStudioHost(onClosed: () -> Unit) {
 
 @Composable
 private fun StudioScreen(target: WallpaperStudio.Target, onClose: () -> Unit) {
+    TipOnce(Tips.STUDIO, "Pinch and drag to frame. Double-tap to reset. Tap the photo to hide the controls")
     val actions = LocalActions.current
     val s = actions.app.settings
     val context = LocalContext.current
@@ -223,7 +224,8 @@ private fun StudioScreen(target: WallpaperStudio.Target, onClose: () -> Unit) {
                 }
             }
             Spacer(Modifier.weight(1f))
-            GlassButton("Done", { save() }, primary = true)
+            val doneView = androidx.compose.ui.platform.LocalView.current
+            GlassButton("Done", { Feel.confirm(doneView); save() }, primary = true)
         }
 
         // ---- The editing panel: compact and floating, so the wallpaper stays the star ----

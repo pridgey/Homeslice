@@ -146,6 +146,7 @@ fun LauncherRoot(
     onExportLog: () -> Unit,
 ) {
     val defaultHome by isDefaultHome.collectAsStateWithLifecycle()
+    val view = LocalView.current
     val apps by app.apps.apps.collectAsStateWithLifecycle()
     val layouts by app.home.layouts.collectAsStateWithLifecycle()
     val generation by app.apps.iconGeneration.collectAsStateWithLifecycle()
@@ -191,7 +192,10 @@ fun LauncherRoot(
 
     fun dragDrawerBy(deltaPx: Float) {
         settleJob[0]?.cancel()
+        val before = drawer
         drawer = (drawer - deltaPx / areaHeightPx).coerceIn(0f, 1f)
+        // A light tick as a drag passes the point where letting go flips open/closed.
+        if ((before - 0.5f) * (drawer - 0.5f) < 0f) Feel.tick(view)
     }
 
     fun settleDrawer(velocityPx: Float) {
@@ -281,7 +285,6 @@ fun LauncherRoot(
     LogInsets()
 
     // ---- Work out where the content goes ----
-    val view = LocalView.current
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     var innerInWindow by remember { mutableStateOf(Rect()) }
@@ -499,6 +502,7 @@ fun LauncherRoot(
                         change.consume()
                         if (!pulled && dy > pullPx) {
                             pulled = true
+                            Feel.threshold(view)
                             HomeGestures.run(context, action) { openDrawer(focusSearch = true) }
                         }
                         continue
@@ -744,6 +748,7 @@ fun LauncherRoot(
 
             WallpaperStudioHost(onClosed = {})
             UndoHost()
+            TipHost()
             RenameDialogHost()
         }
     }

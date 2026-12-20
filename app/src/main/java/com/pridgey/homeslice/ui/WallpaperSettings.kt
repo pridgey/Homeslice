@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -114,11 +115,7 @@ fun WallpaperSettings(s: LauncherSettings) {
             addingScene = false
         }
     }
-    Text(
-        "Tip: share photos or videos to Homeslice from Google Photos (or any app) to add them here. Tap the preview to edit its look and framing.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    Kit.Hint("You can also share photos and videos to Homeslice from any app.")
 
     // ---- Look ----
     Label2("Look")
@@ -228,46 +225,36 @@ private fun PlaylistSummary(items: List<WallpaperItem>, showing: Int, onOpen: ()
     }
 }
 
-/** Pick a scene and colours, then add it. */
+/** Pick a scene and colours, then add it. A dialog, like adding a photo source. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SceneAdder(startOpen: Boolean = false, onCancel: () -> Unit = {}, onAdd: (Scene, Palette) -> Unit) {
-    var open by remember { mutableStateOf(startOpen) }
+internal fun SceneAdder(startOpen: Boolean = true, onCancel: () -> Unit = {}, onAdd: (Scene, Palette) -> Unit) {
     var scene by remember { mutableStateOf(Scene.AURORA) }
     var palette by remember { mutableStateOf(Palette.SYSTEM) }
-    if (!open) {
-        OutlinedButton(onClick = { open = true }) { Text("+ Animated scene") }
-        return
-    }
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Scene", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Scene.entries.forEach { FilterChip(selected = scene == it, onClick = { scene = it }, label = { Text(it.label) }) }
-            }
-            Text("Colours", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Palette.entries.forEach { p ->
-                    FilterChip(
-                        selected = palette == p,
-                        onClick = { palette = p },
-                        label = { Text(p.label) },
-                        leadingIcon = { Box(Modifier.size(16.dp).clip(MaterialTheme.shapes.extraSmall).background(paletteBrush(p))) },
-                    )
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Add a scene") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.fillMaxWidth().height(72.dp).clip(MaterialTheme.shapes.large).background(paletteBrush(palette)))
+                Kit.Label("Scene")
+                Kit.Chips(Scene.entries.map { it to it.label }, scene) { scene = it }
+                Kit.Label("Colours")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Palette.entries.forEach { p ->
+                        FilterChip(
+                            selected = palette == p,
+                            onClick = { palette = p },
+                            label = { Text(p.label) },
+                            leadingIcon = { Box(Modifier.size(16.dp).clip(MaterialTheme.shapes.extraSmall).background(paletteBrush(p))) },
+                        )
+                    }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = {
-                    onAdd(scene, palette)
-                    open = false
-                }) { Text("Add") }
-                OutlinedButton(onClick = {
-                    open = false
-                    onCancel()
-                }) { Text("Cancel") }
-            }
-        }
-    }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { onAdd(scene, palette) }) { Text("Add") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
 }
 
 @Composable

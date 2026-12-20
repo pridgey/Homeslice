@@ -25,6 +25,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -59,108 +63,134 @@ fun GestureSettings(s: LauncherSettings) {
             delay(1500)
         }
     }
+    val appInfo = {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
 
-    Text(
-        "HyperOS switches to buttons when another launcher is home. Homeslice can hide the buttons and " +
-            "handle gestures itself: swipe up for Home, swipe up and pause for Recents, swipe in from a side " +
-            "for Back, swipe along the bottom for the previous app.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    if (!serviceOn) {
-        Step("1. Turn on Homeslice in Accessibility", "Gestures run in the same service as window tracking.") {
-            FilledTonalButton(onClick = {
-                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }) { Text("Open Accessibility") }
+    // 1. Where things stand, in one sentence, with the one thing to do next.
+    val (headline, detail) = when {
+        !serviceOn -> "Gestures are off" to "Homeslice needs its accessibility service turned on before it can handle gestures."
+        !enabled -> "Ready when you are" to "Swipe up for Home, up and pause for Recents, in from a side for Back, and along the bottom to switch apps."
+        !granted || !hide -> "Gestures are on" to "The button bar is still showing. Hiding it takes a one-time step from a computer (below)."
+        hidden -> "Gestures are on" to "The button bar is hidden. It comes back by itself if gestures ever stop working."
+        else -> "Gestures are on" to "Hiding the button bar…"
+    }
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(headline, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            if (!serviceOn) {
+                FilledTonalButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }) { Text("Turn on in Accessibility") }
+            }
         }
     }
-    if (!granted) {
+
+    // 2. The switches people actually use.
+    Toggle("Homeslice gestures", if (serviceOn) null else "Turn on the accessibility service first", enabled, serviceOn) {
+        if (it) s.gestureVerified.set(false) // re-arm the 30-second safety check
+        s.gestureNav.set(it)
+    }
+    if (enabled) {
+        Toggle(
+            "Hide the button bar",
+            if (!granted) "Needs the one-time setup below" else null,
+            hide, granted,
+        ) { s.hideNavButtons.set(it) }
+        val blocked by s.quickSwitchBlocked.state.collectAsStateWithLifecycle()
+        if (blocked) {
+            Step(
+                "HyperOS blocked an app switch",
+                "In app info, open Other permissions and allow “Open new windows while running in the background”. " +
+                    "This note clears after the next switch that works.",
+            ) { FilledTonalButton(onClick = appInfo) { Text("Open app info") } }
+        }
+        Toggle("Swipe along the bottom to switch apps", "Right goes back through recent apps, left comes forward again", s.gestureQuickSwitch)
+        Toggle("Show the handle", null, s.gestureHandle)
+        Toggle("Vibrate on gestures", null, s.gestureHaptics)
+        Kit.Label("Back from")
+        val edges by s.gestureBackEdges.state.collectAsStateWithLifecycle()
+        Kit.Chips(
+            listOf("BOTH" to "Both sides", "LEFT" to "Left", "RIGHT" to "Right", "NONE" to "Off"),
+            edges,
+        ) { s.gestureBackEdges.set(it) }
+
+        // 3. Tuning and experiments, out of the way.
+        Disclosure("Fine-tuning") {
+            IntSlider("Bottom gesture area", s.gestureBottomDp, 12..40)
+            IntSlider("Side gesture area", s.gestureSideDp, 8..32)
+            Toggle(
+                "Home for one side of split screen",
+                "Experimental: swipe up under one app to send just that side home.",
+                s.splitSideHome,
+            )
+        }
+    }
+
+    // 4. The technical bits, only when they're needed or asked for.
+    if (enabled && !granted) {
         val command = NavBar.grantCommand(context)
         Step(
-            "${if (serviceOn) 1 else 2}. Allow Homeslice to hide the button bar",
-            "Connect the phone to a computer with USB debugging on and run this once. It survives reboots.",
+            "One-time setup to hide the button bar",
+            "Connect to a computer with USB debugging on and run this once. It survives reboots. Gestures work without it; the buttons just stay visible.",
         ) {
             Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                 Text(command, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
             }
             OutlinedButton(onClick = { clipboard.setText(AnnotatedString(command)) }) { Text("Copy command") }
-            Text(
-                "Without it, gestures still work but the buttons stay visible.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
+    if (serviceOn) {
+        Disclosure("Reliability and safety") {
+            Kit.Hint(
+                "The buttons come back if the accessibility service stops, or if no gesture works within 30 seconds of first hiding them. " +
+                    "To keep HyperOS from stopping the service, allow Autostart and set Battery saver to No restrictions.",
+            )
+            OutlinedButton(onClick = appInfo) { Text("Open app info") }
+            if (granted) {
+                Toggle(
+                    "Keep the accessibility service on",
+                    "HyperOS sometimes switches it off; Homeslice turns it back on (and gives up after 3 times in 10 minutes). Turn this off before disabling the service yourself.",
+                    s.keepServiceOn,
+                )
+            }
+        }
+    }
+}
 
-    if (granted) {
-        Toggle(
-            "Keep the accessibility service on",
-            "HyperOS sometimes switches it off. Homeslice turns it back on (and gives up if it's switched off 3 times in 10 minutes). Turn this off before disabling the service yourself.",
-            s.keepServiceOn,
-        )
-    }
-    Toggle("Homeslice gestures", if (serviceOn) null else "Needs the accessibility service", enabled, serviceOn) {
-        if (it) s.gestureVerified.set(false) // re-arm the 30-second safety check
-        s.gestureNav.set(it)
-    }
-    if (enabled) {
-        Text(
-            "Safety: the buttons come back if the accessibility service stops, or if no gesture works within " +
-                "30 seconds of first hiding them. To keep HyperOS from stopping the service, allow Autostart " +
-                "and set Battery saver to No restrictions for Homeslice.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedButton(onClick = {
-            context.startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+/** A quiet "more" row that expands in place. Used to keep advanced options out of the main path. */
+@Composable
+internal fun Disclosure(title: String, content: @Composable () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .clickable {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    open = !open
+                }
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+            androidx.compose.material3.Icon(
+                androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (open) "Collapse" else "Expand",
+                modifier = Modifier.graphicsLayer { rotationZ = turn },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }) { Text("Open Homeslice app info") }
-    }
-    if (enabled) {
-        Toggle(
-            "Hide the button bar",
-            when {
-                !granted -> "Needs the adb command above"
-                hide && hidden -> "Hidden. If HyperOS brings it back, Homeslice hides it again; it comes back if gestures stop."
-                else -> null
-            },
-            hide, granted,
-        ) { s.hideNavButtons.set(it) }
-        Toggle("Swipe along the bottom to switch apps", "Right goes back through recent apps, left comes forward again", s.gestureQuickSwitch)
-        val blocked by s.quickSwitchBlocked.state.collectAsStateWithLifecycle()
-        if (blocked) {
-            Step(
-                "HyperOS blocked an app switch",
-                "In Homeslice's app info, open Other permissions and allow “Open new windows while running in the background” " +
-                    "(and “Display pop-up windows”, if listed). This note clears after the next switch that works.",
-            ) {
-                FilledTonalButton(onClick = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                }) { Text("Open Homeslice app info") }
-            }
         }
-        Toggle(
-            "Home for one side of split screen",
-            "Experimental: swipe up under one app to send just that side home. The other app may move to the other side.",
-            s.splitSideHome,
-        )
-        Toggle("Show the handle", null, s.gestureHandle)
-        Toggle("Vibrate on gestures", null, s.gestureHaptics)
-        Text("Back from", style = MaterialTheme.typography.bodyLarge)
-        val edges by s.gestureBackEdges.state.collectAsStateWithLifecycle()
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("BOTH" to "Both sides", "LEFT" to "Left", "RIGHT" to "Right", "NONE" to "Off").forEach { (v, label) ->
-                FilterChip(selected = edges == v, onClick = { s.gestureBackEdges.set(v) }, label = { Text(label) })
-            }
+        androidx.compose.animation.AnimatedVisibility(open, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 8.dp)) { content() }
         }
-        IntSlider("Bottom gesture area", s.gestureBottomDp, 12..40)
-        IntSlider("Side gesture area", s.gestureSideDp, 8..32)
     }
 }
 

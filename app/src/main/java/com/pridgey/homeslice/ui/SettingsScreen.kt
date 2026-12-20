@@ -469,6 +469,13 @@ private fun AdvancedPage(onOpenDebug: () -> Unit) {
             dismissButton = { androidx.compose.material3.TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } },
         )
     }
+    Group("Tips") {
+        var tipsReset by remember { mutableStateOf(false) }
+        Hint("Homeslice shows a short tip the first time you meet a hidden gesture.")
+        OutlinedButton(enabled = !tipsReset, onClick = { Tips.reset(context); tipsReset = true }) {
+            Text(if (tipsReset) "Tips will show again" else "Show tips again")
+        }
+    }
     Group("Troubleshooting") {
         Hint("Window tracking, launches and gestures are logged here; save or share the log when something misbehaves.")
         FilledTonalButton(onClick = onOpenDebug) { Text("Debug and logs") }

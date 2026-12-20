@@ -421,6 +421,8 @@ private fun GridPages(
             )
         }
         val textColor = MaterialTheme.colorScheme.onSurface
+        TipOnce(Tips.EDIT_EDGE, "Drag an item to the edge of the screen to move it to another page", editMode)
+        TipOnce(Tips.GRID_PAGES, "Swipe sideways for your other pages. Pressing Home brings you back", !editMode && realCount > 1)
         Column(
             Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

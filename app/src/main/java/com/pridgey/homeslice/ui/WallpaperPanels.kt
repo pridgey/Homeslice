@@ -1,5 +1,10 @@
 package com.pridgey.homeslice.ui
 
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.Public
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -163,10 +168,19 @@ fun NowShowingCard(s: LauncherSettings, item: WallpaperItem?, count: Int, onLibr
 @Composable
 fun AddWallpaperRow(onPhotos: () -> Unit, onVideos: () -> Unit, onScene: () -> Unit, onSource: () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = onPhotos) { Text("+ Photos") }
-        FilledTonalButton(onClick = onVideos) { Text("+ Videos") }
-        FilledTonalButton(onClick = onScene) { Text("+ Scene") }
-        FilledTonalButton(onClick = onSource) { Text("+ Photo source") }
+        AddButton(androidx.compose.material.icons.Icons.Outlined.Photo, "Photos", onPhotos)
+        AddButton(androidx.compose.material.icons.Icons.Outlined.Movie, "Videos", onVideos)
+        AddButton(androidx.compose.material.icons.Icons.Outlined.AutoAwesome, "Scene", onScene)
+        AddButton(androidx.compose.material.icons.Icons.Outlined.Public, "Photo source", onSource)
+    }
+}
+
+@Composable
+private fun AddButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 16.dp)) {
+        androidx.compose.material3.Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+        Text(label)
     }
 }
 
