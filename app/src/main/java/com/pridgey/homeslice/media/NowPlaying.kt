@@ -130,6 +130,7 @@ object NowPlaying {
             _track.value = null
             return
         }
+        val meta = meta ?: return
         val playing = state.state == PlaybackState.STATE_PLAYING || state.state == PlaybackState.STATE_BUFFERING
         _track.value = Track(
             title = title,
