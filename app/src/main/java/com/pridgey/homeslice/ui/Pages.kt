@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -387,3 +388,93 @@ fun MoveToPageItems(profile: HomeProfile, itemId: Long, currentPage: Int, onDone
 /** The id of a List home key ("w:12" for widgets, an app key otherwise) in [items]. */
 fun idForKey(key: String, items: List<com.pridgey.homeslice.home.HomeItem>): Long? =
     if (key.startsWith("w:")) key.removePrefix("w:").toLongOrNull() else items.firstOrNull { it.appKey == key }?.id
+
+/**
+ * The quiet page indicator for List home: a row of tiny marks, the current one a short bar in
+ * the accent colour, sitting at half strength. While you change pages it brightens and the
+ * page's name appears beside it for a moment, then both settle back. Tap for the next page,
+ * long-press for the current page's options. With [hidden], the marks aren't drawn at all and
+ * only the passing name shows, taking no room in the list.
+ */
+@Composable
+fun MinimalPageIndicator(
+    state: PagerState,
+    names: List<String>,
+    style: androidx.compose.ui.text.TextStyle,
+    color: Color,
+    accent: Color,
+    align: String,
+    hidden: Boolean,
+    onTap: (Int) -> Unit,
+    onLongPress: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val count = names.size
+    if (count <= 1) return
+    var recently by remember { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        snapshotFlow { state.isScrollInProgress }.collect { moving ->
+            if (moving) recently = true else {
+                kotlinx.coroutines.delay(1300)
+                recently = false
+            }
+        }
+    }
+    val awake = recently || state.isScrollInProgress
+    val marks by animateFloatAsState(if (awake) 1f else 0.45f, tween(if (awake) 120 else 600), label = "marks")
+    val label by animateFloatAsState(if (awake) 1f else 0f, tween(if (awake) 160 else 500), label = "name")
+    val current = state.settledPage.coerceIn(0, count - 1)
+    val arrangement = when (align) {
+        "CENTER" -> Arrangement.Center
+        "END" -> Arrangement.End
+        else -> Arrangement.Start
+    }
+    if (hidden) {
+        // No marks and no space taken: just the name, floating, while pages change.
+        Box(modifier.fillMaxWidth().height(0.dp).wrapContentHeight(Alignment.Top, unbounded = true)) {
+            Row(Modifier.fillMaxWidth().graphicsLayer { alpha = label }, horizontalArrangement = arrangement) {
+                WText(names[current], style = style, color = color)
+            }
+        }
+        return
+    }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(24.dp),
+        horizontalArrangement = arrangement,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val nameFirst = align == "END"
+        if (nameFirst) {
+            Box(Modifier.graphicsLayer { alpha = label }) {
+                WText(names[current], style = style, color = color, modifier = Modifier.padding(horizontal = 6.dp))
+            }
+        }
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .pressable(onClick = { onTap((current + 1) % count) }, onLongClick = { onLongPress(current) }, shape = CircleShape)
+                .padding(horizontal = 6.dp, vertical = 9.dp)
+                .graphicsLayer { alpha = marks },
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val pos = state.position()
+            repeat(count) { i ->
+                val near = (1f - abs(pos - i)).coerceIn(0f, 1f)
+                Box(
+                    Modifier
+                        .size(width = (4f + 10f * near).dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(if (near > 0.5f) accent else color.copy(alpha = 0.55f)),
+                )
+            }
+        }
+        if (!nameFirst) {
+            Box(Modifier.graphicsLayer { alpha = label }) {
+                WText(names[current], style = style, color = color, modifier = Modifier.padding(horizontal = 6.dp))
+            }
+        }
+    }
+}

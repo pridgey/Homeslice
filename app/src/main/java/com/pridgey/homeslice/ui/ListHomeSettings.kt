@@ -153,6 +153,19 @@ fun ListHomeSettings(s: LauncherSettings) {
         }
     }
 
+    Section("Pages") {
+        Sub("Page indicator")
+        PrefChips(s.listPageIndicator, listOf("NAMES" to "Names", "MINIMAL" to "Minimal", "HIDDEN" to "Hidden"))
+        val ind by s.listPageIndicator.state.collectAsStateWithLifecycle()
+        Note(
+            when (ind) {
+                "MINIMAL" -> "Small marks that brighten, with the page's name, while you swipe. Tap for the next page; long-press to rename or schedule it."
+                "HIDDEN" -> "Nothing on screen; the page's name appears for a moment as you swipe. Switch back to rename or schedule pages."
+                else -> "Page names slide with your finger. Tap one to go there; long-press to rename or schedule it."
+            },
+        )
+    }
+
     Section("Letter strip") {
         Sub("Side")
         PrefChips(s.listRailSide, listOf("END" to "Right", "START" to "Left"))

@@ -613,8 +613,19 @@ private fun FavoritesList(
         TipOnce(Tips.LIST_PAGES, "Long-press a page name to rename it or give it a schedule", pages.size > 1)
         if (pages.size > 1) {
             var menuPage by remember { mutableStateOf<Int?>(null) }
-            Box(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                PageTitleRail(
+            val indicator by s.listPageIndicator.state.collectAsStateWithLifecycle()
+            Box(Modifier.fillMaxWidth().padding(bottom = if (indicator == "NAMES") 6.dp else 0.dp)) {
+                if (indicator != "NAMES") MinimalPageIndicator(
+                    state = pager,
+                    names = pageNames.map(look::text),
+                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = look.label.fontFamily),
+                    color = look.textColor,
+                    accent = look.accent,
+                    align = look.align,
+                    hidden = indicator == "HIDDEN",
+                    onTap = { p -> scope.launch { runCatching { pager.animateScrollToPage(p) } } },
+                    onLongPress = { p -> menuPage = p },
+                ) else PageTitleRail(
                     state = pager,
                     names = pageNames.map(look::text),
                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = look.label.fontFamily, fontWeight = look.label.fontWeight),
