@@ -59,6 +59,7 @@ object Motion {
     private val rise = spring(dampingRatio = 0.9f, stiffness = 520f, visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1))
     private val fade = spring<Float>(dampingRatio = 1f, stiffness = 700f)
     val tipSpring = spring(dampingRatio = 0.8f, stiffness = 420f, visibilityThreshold = androidx.compose.ui.unit.IntOffset(1, 1))
+    val tipSpringSize = spring(dampingRatio = 0.85f, stiffness = 380f, visibilityThreshold = androidx.compose.ui.unit.IntSize(1, 1))
     val panelIn = androidx.compose.animation.slideInVertically(rise) { it / 14 } + androidx.compose.animation.fadeIn(fade)
     val panelOut = androidx.compose.animation.slideOutVertically(rise) { it / 14 } + androidx.compose.animation.fadeOut(fade)
     /** Sheets that come up from the bottom edge (customizing a widget). */

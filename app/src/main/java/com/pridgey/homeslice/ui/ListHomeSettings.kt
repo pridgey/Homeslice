@@ -25,6 +25,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -128,9 +129,34 @@ fun ListHomeSettings(s: LauncherSettings) {
         }
     }
 
+    Section("Now playing") {
+        val context = LocalContext.current
+        Toggle("Show what's playing", "Under the clock, with play/pause and skip. Tap it to open the player.", s.listNowPlaying)
+        val npOn by s.listNowPlaying.state.collectAsStateWithLifecycle()
+        var access by remember { mutableStateOf(com.pridgey.homeslice.media.NowPlaying.hasAccess(context)) }
+        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        androidx.compose.runtime.DisposableEffect(lifecycle) {
+            val o = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) access = com.pridgey.homeslice.media.NowPlaying.hasAccess(context)
+            }
+            lifecycle.lifecycle.addObserver(o)
+            onDispose { lifecycle.lifecycle.removeObserver(o) }
+        }
+        if (npOn && !access) {
+            Note("Android only tells apps what's playing if they have notification access. Homeslice uses it for this alone and doesn't read your notifications.")
+            androidx.compose.material3.FilledTonalButton(onClick = {
+                runCatching { context.startActivity(com.pridgey.homeslice.media.NowPlaying.accessIntent(context)) }
+                    .onFailure {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+            }) { Text("Allow notification access") }
+        }
+    }
+
     Section("Letter strip") {
         Sub("Side")
         PrefChips(s.listRailSide, listOf("END" to "Right", "START" to "Left"))
+        Toggle("Browse from the other edge too", "Slide up or down along the opposite edge to jump through A–Z. The letters appear under your thumb.", s.listEdgeBrowse)
         Toggle("Move away from app windows", "With an app open beside the home, the strip goes to the outer edge", s.listRailAuto)
         Toggle("Fade until touched", "Keeps the strip quiet until you reach for it", s.listRailFaint)
         Toggle("Tick as you slide", "A light haptic on each letter", s.listHaptics)

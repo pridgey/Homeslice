@@ -250,6 +250,14 @@ class MainActivity : ComponentActivity() {
         logWindowMetrics("resume")
         refreshDefaultHome()
         com.pridgey.homeslice.update.Updater.checkIfDue(this)
+        // If notification access is on but the listener isn't connected (e.g. after an update), ask for it again.
+        if (com.pridgey.homeslice.media.NowPlaying.hasAccess(this) && com.pridgey.homeslice.media.NowPlaying.track.value == null) {
+            runCatching {
+                android.service.notification.NotificationListenerService.requestRebind(
+                    android.content.ComponentName(this, com.pridgey.homeslice.media.MediaListener::class.java),
+                )
+            }
+        }
     }
     override fun onPause() { super.onPause(); EventLog.log(Tag.LIFE, "pause") }
     override fun onStop() {

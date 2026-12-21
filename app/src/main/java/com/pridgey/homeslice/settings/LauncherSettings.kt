@@ -191,8 +191,13 @@ class LauncherSettings(context: Context) {
         listIconSide.set("START"); listWeight.set("MEDIUM"); listFont.set("DEFAULT"); listCase.set("NONE")
         listTextColor.set("AUTO"); listAccent.set("WALLPAPER"); listClock.set(true); listClockSize.set("L")
         listClockDate.set(true); listRailSide.set("END"); listRailFaint.set(false); listRailAuto.set(true); listHaptics.set(true); listScrim.set("AUTO")
+        listNowPlaying.set(true); listEdgeBrowse.set(true)
     }
     val listClock = bool("list_clock", true)
+    /** What's playing, under the clock, with play/pause and skip. Needs notification access. */
+    val listNowPlaying = bool("list_now_playing", true)
+    /** Slide along the edge without the letters to browse A–Z there too. */
+    val listEdgeBrowse = bool("list_edge_browse", true)
     /** Tile sizes by app key (JSON object: key -> S | M | W). */
     val tileSizes = string("tile_sizes", "{}")
     val tileColor = string("tile_color", "ACCENT") // ACCENT | GLASS

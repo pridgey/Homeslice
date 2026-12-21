@@ -425,8 +425,58 @@ fun ListHome(
         HomeScrim.spec = ScrimSpec(look.scrim, look.scrimDark, look.align)
         onDispose { HomeScrim.spec = null }
     }
+    // Browsing from the other edge: a vertical slide near the edge without the letters scrubs
+    // A–Z just like the strip, and a faint copy of the letters fades in under your thumb.
+    val edgeBrowse by s.listEdgeBrowse.state.collectAsStateWithLifecycle()
+    var ghostY by remember { mutableStateOf<Float?>(null) }
+    var ghostLetter by remember { mutableStateOf<Char?>(null) }
+    val edgeHaptics = LocalHapticFeedback.current
+    val edgeModifier = if (!edgeBrowse || letters.isEmpty()) Modifier else Modifier.pointerInput(letters, look.railStart, look.haptics) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            val band = 48.dp.toPx()
+            val onEdge = if (look.railStart) down.position.x > size.width - band else down.position.x < band
+            if (!onEdge) return@awaitEachGesture
+            val top = size.height * 0.09f
+            val span = size.height * 0.82f
+            var scrubbing = false
+            var dx = 0f
+            var dy = 0f
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    if (!scrubbing) {
+                        if (event.changes.count { it.pressed } > 1 || change.isConsumed) break
+                        dx += change.position.x - change.previousPosition.x
+                        dy += change.position.y - change.previousPosition.y
+                        val slop = viewConfiguration.touchSlop
+                        when {
+                            kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.5f -> scrubbing = true
+                            kotlin.math.abs(dx) > slop -> break // sideways: pages, not letters
+                            else -> continue
+                        }
+                    }
+                    change.consume()
+                    val y = (change.position.y - top).coerceIn(0f, span)
+                    ghostY = y
+                    val l = letters[((y / span) * letters.size).toInt().coerceIn(0, letters.lastIndex)]
+                    if (l != ghostLetter) {
+                        ghostLetter = l
+                        if (look.haptics) edgeHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        allMode = true
+                        headerRow[l]?.let { row -> scope.launch { runCatching { listState.scrollToItem(row) } } }
+                    }
+                }
+            } finally {
+                ghostY = null
+                ghostLetter = null
+            }
+        }
+    }
     androidx.compose.runtime.CompositionLocalProvider(LocalListLook provides look) {
-    Box(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize().then(edgeModifier)) {
         AnimatedContent(
             targetState = allMode,
             transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 16 }) togetherWith fadeOut(tween(150)) },
@@ -471,6 +521,19 @@ fun ListHome(
             },
             modifier = Modifier.align(if (look.railStart) Alignment.CenterStart else Alignment.CenterEnd).width(railWidth),
         )
+        // The ghost strip on the other edge: invisible until you slide there.
+        val ghostAlpha by androidx.compose.animation.core.animateFloatAsState(if (ghostY != null) 1f else 0f, tween(if (ghostY != null) 140 else 260), label = "ghost")
+        if (ghostAlpha > 0f) {
+            Box(
+                Modifier
+                    .align(if (look.railStart) Alignment.CenterEnd else Alignment.CenterStart)
+                    .width(railWidth)
+                    .fillMaxHeight(0.82f)
+                    .graphicsLayer { alpha = ghostAlpha },
+            ) {
+                RailLetters(letters, ghostY, ghostLetter, null, look, start = !look.railStart)
+            }
+        }
     }
     }
 }
@@ -544,6 +607,7 @@ private fun FavoritesList(
         horizontalAlignment = look.columnAlignment,
     ) {
         if (look.clock) ListClock(look)
+        ListNowPlaying(look)
         val scope = rememberCoroutineScope()
         TipOnce(Tips.LIST_PINCH, "Pinch the list to make it bigger or smaller")
         TipOnce(Tips.LIST_PAGES, "Long-press a page name to rename it or give it a schedule", pages.size > 1)
@@ -839,7 +903,6 @@ private fun WaveRail(
     var touchY by remember { mutableStateOf<Float?>(null) }
     var railHeight by remember { mutableIntStateOf(1) }
     var current by remember { mutableStateOf<Char?>(null) }
-    val reach = with(density) { 36.dp.toPx() } * (if (look.railStart) -1f else 1f)
     val report by androidx.compose.runtime.rememberUpdatedState(onLetter)
     val faint by androidx.compose.animation.core.animateFloatAsState(
         if (look.railFaint && touchY == null) 0.5f else 1f, tween(250), label = "rail-faint",
@@ -878,6 +941,17 @@ private fun WaveRail(
                 }
             },
     ) {
+        RailLetters(letters, touchY, current, highlight, look, start = look.railStart)
+    }
+}
+
+/** The letters of a strip, swelling and leaning away from the edge around [touchY]. */
+@Composable
+private fun RailLetters(letters: List<Char>, touchY: Float?, current: Char?, highlight: Char?, look: ListLook, start: Boolean) {
+    val density = LocalDensity.current
+    val reach = with(density) { 36.dp.toPx() } * (if (start) -1f else 1f)
+    var railHeight by remember { mutableIntStateOf(1) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { railHeight = it.size.height.coerceAtLeast(1) }) {
         val step = railHeight.toFloat() / letters.size.coerceAtLeast(1)
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
             letters.forEachIndexed { i, l ->
