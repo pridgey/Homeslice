@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -235,7 +237,7 @@ internal fun SceneAdder(startOpen: Boolean = true, onCancel: () -> Unit = {}, on
         onDismissRequest = onCancel,
         title = { Text("Add a scene") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.fillMaxWidth().height(72.dp).clip(MaterialTheme.shapes.large).background(paletteBrush(palette)))
                 Kit.Label("Scene")
                 Kit.Chips(Scene.entries.map { it to it.label }, scene) { scene = it }

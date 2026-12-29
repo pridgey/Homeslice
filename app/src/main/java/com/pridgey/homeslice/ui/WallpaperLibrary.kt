@@ -55,8 +55,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pridgey.homeslice.settings.LauncherSettings
 import com.pridgey.homeslice.wallpaper.WallpaperItem
@@ -85,10 +83,7 @@ fun WallpaperLibrary(s: LauncherSettings, onClose: () -> Unit) {
     val pickPhotos = rememberMediaPicker(images = true, videos = false, multiple = true) { WallpaperPlaylist.addMedia(s, it, video = { false }) }
     val pickVideos = rememberMediaPicker(images = false, videos = true, multiple = true) { WallpaperPlaylist.addMedia(s, it, video = { true }) }
 
-    Dialog(
-        onDismissRequest = { if (selecting) selected.clear() else onClose() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
+    FullScreenDialog(onDismissRequest = { if (selecting) selected.clear() else onClose() }) {
         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 // ---- Top bar ----

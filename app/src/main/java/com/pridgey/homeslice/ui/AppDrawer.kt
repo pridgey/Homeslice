@@ -219,14 +219,18 @@ fun AppDrawer(
                 }
             } else {
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                val perRow = ((maxWidth - 24.dp) / 92.dp).toInt().coerceAtLeast(1)
+                val showStrip = query.isBlank() && results.size > 24
+                // The letter strip takes room from the grid, so count columns after making space for it.
+                // The grid uses this same count, which keeps the frequent apps to exactly one row.
+                val gridStart = 12.dp
+                val gridEnd = if (showStrip) 30.dp else 12.dp
+                val perRow = ((maxWidth - gridStart - gridEnd) / 92.dp).toInt().coerceAtLeast(1)
                 val frequent = remember(apps, hidden, usageVersion, query, frequentOn, perRow) {
                     if (!frequentOn || query.isNotBlank()) emptyList() else {
                         val byKey = apps.filter { it.key !in hidden }.associateBy { it.key }
                         actions.app.apps.usage.top(byKey.keys, perRow).mapNotNull(byKey::get)
                     }
                 }
-                val showStrip = query.isBlank() && results.size > 24
                 // Where each letter starts in the grid (after the frequent row and its headings).
                 val letterIndex = remember(results, frequent) {
                     val offset = if (frequent.size >= 3) frequent.size + 2 else 0
@@ -238,9 +242,9 @@ fun AppDrawer(
                     map
                 }
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(92.dp),
+                    columns = GridCells.Fixed(perRow),
                     state = gridState,
-                    contentPadding = PaddingValues(start = 12.dp, end = if (showStrip) 30.dp else 12.dp, top = 4.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = gridStart, end = gridEnd, top = 4.dp, bottom = 24.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (frequent.size >= 3) {
